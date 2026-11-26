@@ -4,6 +4,7 @@ import (
 	"math"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 
@@ -152,4 +153,54 @@ func TestRecordConsumeLogWritesTokenUsedIntoQuotaData(t *testing.T) {
 	}
 	assert.Equal(t, 72705, byModel["claude-sonnet-4-5"], "cache read and write must be counted")
 	assert.Equal(t, 320+128, byModel["video-model"], "callers without cache must keep the old total")
+}
+
+// TPM reads the same cache-aware total as the hourly aggregation. A row written
+// before the token_used column existed reads it as zero and falls back to the
+// prompt+completion it was recorded with, so the 60-second window is right
+// from the first minute after an upgrade and needs no backfill.
+func TestSumUsedQuotaTpmCountsCacheAwareTotal(t *testing.T) {
+	truncateTables(t)
+	previousDataExport := common.DataExportEnabled
+	common.DataExportEnabled = false
+	t.Cleanup(func() { common.DataExportEnabled = previousDataExport })
+
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Set(common.RequestIdKey, "tpm-cache-aware")
+
+	const userId, channelId = 9002, 7301
+	now := time.Now().Unix()
+
+	// What the current code writes for a Claude request with heavy cache use.
+	RecordConsumeLog(ctx, userId, RecordConsumeLogParams{
+		ChannelId:        channelId,
+		PromptTokens:     2,
+		CompletionTokens: 1182,
+		TokenUsed:        72705,
+		ModelName:        "claude-sonnet-4-5",
+		Quota:            100,
+		Group:            "default",
+	})
+	for _, log := range []*Log{
+		// Written before token_used existed: the column reads as zero.
+		{UserId: userId, CreatedAt: now, Type: LogTypeConsume, ChannelId: channelId, PromptTokens: 100, CompletionTokens: 20},
+		// A legacy negative sum must not shrink the window.
+		{UserId: userId, CreatedAt: now, Type: LogTypeConsume, ChannelId: channelId, PromptTokens: -50},
+		// Outside the window, or not a consume log: excluded as before.
+		{UserId: userId, CreatedAt: now - 120, Type: LogTypeConsume, ChannelId: channelId, TokenUsed: 5000},
+		{UserId: userId, CreatedAt: now, Type: LogTypeError, ChannelId: channelId, PromptTokens: 999},
+	} {
+		require.NoError(t, createLog(log))
+	}
+
+	var written Log
+	require.NoError(t, LOG_DB.Where("request_id = ?", "tpm-cache-aware").First(&written).Error)
+	assert.Equal(t, 72705, written.TokenUsed, "the consume log stores the cache-aware total")
+
+	stat, err := SumUsedQuota(LogTypeConsume, 0, 0, "", "", "", channelId, "")
+	require.NoError(t, err)
+	assert.Equal(t, 3, stat.Rpm)
+	// The old formula summed 2+1182+100+20-50 = 1,254.
+	assert.Equal(t, 72705+120, stat.Tpm)
 }

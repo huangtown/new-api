@@ -296,9 +296,10 @@ func TestTokenUsedSaturatesInsteadOfWrapping(t *testing.T) {
 }
 
 // The cases above stop at the summary. This one runs the real settlement and
-// logging path down to the hourly aggregation row the dashboard reads, and
-// checks the statistic and the charge independently: the cache must land in
-// token_used while the wallet is charged exactly the logged quota.
+// logging path down to the hourly aggregation row the dashboard reads and the
+// consume log TPM reads, and checks the statistic and the charge independently:
+// the cache must land in token_used while the wallet is charged exactly the
+// logged quota.
 func TestPostTextConsumeQuotaRecordsCacheAwareTokenUsed(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.QuotaData{}))
 	previousDataExport := common.DataExportEnabled
@@ -378,6 +379,12 @@ func TestPostTextConsumeQuotaRecordsCacheAwareTokenUsed(t *testing.T) {
 			log := getLastLog(t)
 			require.NotNil(t, log)
 			assert.Equal(t, tc.wantQuota, log.Quota)
+			assert.Equal(t, tc.wantTokenUsed, log.TokenUsed, "the consume log carries the same total")
+
+			stat, err := model.SumUsedQuota(model.LogTypeConsume, 0, 0, "", "", "", id, "")
+			require.NoError(t, err)
+			assert.Equal(t, 1, stat.Rpm)
+			assert.Equal(t, tc.wantTokenUsed, stat.Tpm, "TPM must read the same cache-aware total")
 
 			remaining, err := model.GetUserQuota(id, true)
 			require.NoError(t, err)

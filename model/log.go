@@ -77,6 +77,10 @@ type Log struct {
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
 	UpstreamRequestId string `json:"upstream_request_id,omitempty" gorm:"type:varchar(128);index:idx_logs_upstream_request_id;default:''"`
 	Other             string `json:"other"`
+	// TokenUsed is the cache-aware total of a consume log, the same figure the
+	// hourly aggregation records. Rows written before the column existed read
+	// as zero; see logTokenUsedSQL.
+	TokenUsed int `json:"token_used" gorm:"default:0"`
 }
 
 // don't use iota, avoid change log type value
@@ -396,6 +400,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			needRecordIp = true
 		}
 	}
+	tokenUsed := tokenUsedForQuotaData(params)
 	log := &Log{
 		UserId:           userId,
 		Username:         username,
@@ -404,6 +409,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 		Content:          content,
 		PromptTokens:     params.PromptTokens,
 		CompletionTokens: params.CompletionTokens,
+		TokenUsed:        tokenUsed,
 		TokenName:        params.TokenName,
 		ModelName:        params.ModelName,
 		Quota:            params.Quota,
@@ -433,7 +439,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			ModelName: params.ModelName,
 			Quota:     params.Quota,
 			CreatedAt: createdAt,
-			TokenUsed: tokenUsedForQuotaData(params),
+			TokenUsed: tokenUsed,
 			UseGroup:  params.Group,
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,
@@ -718,11 +724,21 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
+// logTokenUsedSQL is a consume log's token total for TPM, matching the hourly
+// aggregation. A row written before the token_used column existed, or by a
+// node still running an older build, reads token_used as zero and falls back
+// to the prompt+completion it was recorded with; a negative legacy sum counts
+// as zero rather than shrinking the window. Plain CASE keeps it portable
+// across SQLite, MySQL, PostgreSQL and ClickHouse.
+const logTokenUsedSQL = "CASE WHEN token_used > 0 THEN token_used " +
+	"WHEN prompt_tokens + completion_tokens > 0 THEN prompt_tokens + completion_tokens " +
+	"ELSE 0 END"
+
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(" + logTokenUsedSQL + "), 0) tpm")
 
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err

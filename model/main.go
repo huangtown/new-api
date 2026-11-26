@@ -411,10 +411,23 @@ func migrateLOGDB() error {
 	return LOG_DB.AutoMigrate(&Log{})
 }
 
+// clickHouseLogAddedColumnsSQL adds columns introduced after a deployment
+// created its logs table. CREATE TABLE IF NOT EXISTS never alters an existing
+// table, and inserts name every Log field, so a missing column would fail every
+// log write. Adding a column with a constant default only touches metadata.
+var clickHouseLogAddedColumnsSQL = []string{
+	"ALTER TABLE logs ADD COLUMN IF NOT EXISTS token_used Int32 DEFAULT 0 AFTER completion_tokens",
+}
+
 func migrateClickHouseLogDB() error {
 	ttlDays := clickHouseLogTTLDays()
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
+	}
+	for _, statement := range clickHouseLogAddedColumnsSQL {
+		if err := LOG_DB.Exec(statement).Error; err != nil {
+			return err
+		}
 	}
 	return syncClickHouseLogTTL(ttlDays)
 }
@@ -456,6 +469,7 @@ CREATE TABLE IF NOT EXISTS logs (
 	quota Int32 DEFAULT 0,
 	prompt_tokens Int32 DEFAULT 0,
 	completion_tokens Int32 DEFAULT 0,
+	token_used Int32 DEFAULT 0,
 	use_time Int32 DEFAULT 0,
 	is_stream UInt8 DEFAULT 0,
 	channel_id Int32 DEFAULT 0,

@@ -90,6 +90,16 @@ func TestClickHouseLogCreateTableSQL(t *testing.T) {
 	assert.Contains(t, withTTL, "TTL toDateTime(created_at) + INTERVAL 30 DAY DELETE")
 }
 
+// A table created before token_used existed must gain the column on startup,
+// otherwise every insert naming it fails. Both paths must declare the same type.
+func TestClickHouseLogSchemaIncludesTokenUsed(t *testing.T) {
+	assert.Contains(t, clickHouseLogCreateTableSQL(0), "token_used Int32 DEFAULT 0")
+	require.Len(t, clickHouseLogAddedColumnsSQL, 1)
+	assert.Equal(t,
+		"ALTER TABLE logs ADD COLUMN IF NOT EXISTS token_used Int32 DEFAULT 0 AFTER completion_tokens",
+		clickHouseLogAddedColumnsSQL[0])
+}
+
 func TestClickHouseCreateTableHasTTL(t *testing.T) {
 	assert.True(t, clickHouseCreateTableHasTTL("CREATE TABLE logs (...)\nTTL toDateTime(created_at) + INTERVAL 30 DAY DELETE"))
 	assert.True(t, clickHouseCreateTableHasTTL("CREATE TABLE logs (...) TTL toDateTime(created_at)"))
