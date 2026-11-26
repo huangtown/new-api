@@ -322,18 +322,35 @@ func RecordErrorLog(c *gin.Context, userId int, channelId int, modelName string,
 }
 
 type RecordConsumeLogParams struct {
-	ChannelId        int               `json:"channel_id"`
-	PromptTokens     int               `json:"prompt_tokens"`
-	CompletionTokens int               `json:"completion_tokens"`
-	ModelName        string            `json:"model_name"`
-	TokenName        string            `json:"token_name"`
-	Quota            int               `json:"quota"`
-	Content          []*common.Message `json:"content"`
-	TokenId          int               `json:"token_id"`
-	UseTimeSeconds   int               `json:"use_time_seconds"`
-	IsStream         bool              `json:"is_stream"`
-	Group            string            `json:"group"`
-	Other            *LogOther         `json:"other"`
+	ChannelId        int `json:"channel_id"`
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	// TokenUsed is the cache-aware total for the hourly usage aggregation.
+	// Callers that price cache separately (the text paths) compute it and pass
+	// it; callers with no cache concept leave it zero and the aggregation
+	// falls back to prompt+completion, exactly as it did before this field
+	// existed.
+	TokenUsed      int               `json:"token_used"`
+	ModelName      string            `json:"model_name"`
+	TokenName      string            `json:"token_name"`
+	Quota          int               `json:"quota"`
+	Content        []*common.Message `json:"content"`
+	TokenId        int               `json:"token_id"`
+	UseTimeSeconds int               `json:"use_time_seconds"`
+	IsStream       bool              `json:"is_stream"`
+	Group          string            `json:"group"`
+	Other          *LogOther         `json:"other"`
+}
+
+// tokenUsedForQuotaData resolves the token total written into the hourly usage
+// aggregation. TokenUsed is the cache-aware figure the text paths compute;
+// every other caller predates the field and leaves it zero, so falling back to
+// prompt+completion preserves their historical numbers.
+func tokenUsedForQuotaData(params RecordConsumeLogParams) int {
+	if params.TokenUsed > 0 {
+		return params.TokenUsed
+	}
+	return params.PromptTokens + params.CompletionTokens
 }
 
 func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams) {
@@ -385,6 +402,10 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 	if err != nil {
 		logger.LogError(c, common.LogText("failed to record log: %s", err.Error()))
 	}
+	// Callers that never compute a cache-aware total (task, Midjourney, audio,
+	// violation fee, model test) leave TokenUsed at zero; the fallback keeps
+	// their rows byte-identical to what they wrote before this field existed.
+	tokenUsed := tokenUsedForQuotaData(params)
 	if common.DataExportEnabled {
 		LogQuotaData(QuotaDataLogParams{
 			UserID:    userId,
@@ -392,7 +413,7 @@ func RecordConsumeLog(c *gin.Context, userId int, params RecordConsumeLogParams)
 			ModelName: params.ModelName,
 			Quota:     params.Quota,
 			CreatedAt: createdAt,
-			TokenUsed: params.PromptTokens + params.CompletionTokens,
+			TokenUsed: tokenUsed,
 			UseGroup:  params.Group,
 			TokenID:   params.TokenId,
 			ChannelID: params.ChannelId,

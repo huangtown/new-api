@@ -36,9 +36,16 @@ func appendToolSurchargeLogInfo(other *model.LogOther, items []ToolSurchargeItem
 }
 
 type textQuotaSummary struct {
-	PromptTokens           int
-	CompletionTokens       int
-	TotalTokens            int
+	PromptTokens     int
+	CompletionTokens int
+	TotalTokens      int
+	// TokenUsed is the reportable total of tokens the upstream consumed, cache
+	// reads and cache writes included, because upstream bills them.
+	//
+	// It is display-only: no settlement path reads it. It must stay separate
+	// from TotalTokens, which is stuffed into a dto.Usage and handed to tiered
+	// billing — changing that one would move prices.
+	TokenUsed              int
 	CacheTokens            int
 	CacheCreationTokens    int
 	CacheCreationTokens5m  int
@@ -291,6 +298,26 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	dCacheTokensForBase := dCacheTokens
 	if relayInfo.OriginalCachedTokens > 0 {
 		dCacheTokensForBase = decimal.NewFromInt(int64(relayInfo.OriginalCachedTokens))
+	}
+	// token_used counts every slice the upstream bills, cache included. The two
+	// dialects disagree about prompt_tokens: Anthropic's input_tokens EXCLUDES
+	// cache, while OpenAI's and Gemini's prompt_tokens INCLUDES the cached
+	// prefix. The pricing block below proves which is which by subtracting the
+	// cached slice only for non-Anthropic semantics, so mirroring that exact
+	// predicate keeps the reported total in step with what was charged.
+	//
+	// OriginalCachedTokens wins over CacheTokens because
+	// CacheReadAmplificationRatio multiplies the latter for pricing: that
+	// multiplier is a price, not a physical token count.
+	realCacheRead := summary.CacheTokens
+	if relayInfo.OriginalCachedTokens > 0 {
+		realCacheRead = relayInfo.OriginalCachedTokens
+	}
+	summary.TokenUsed = summary.PromptTokens + summary.CompletionTokens
+	if summary.IsClaudeUsageSemantic {
+		// Also covers OpenRouter-Claude, whose PromptTokens had both cache
+		// slices removed above: adding them back restores the upstream total.
+		summary.TokenUsed += realCacheRead + cacheWriteTokensTotal(summary)
 	}
 	dImageTokens := decimal.NewFromInt(int64(summary.ImageTokens))
 	dAudioTokens := decimal.NewFromInt(int64(summary.AudioTokens))
@@ -551,6 +578,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		ChannelId:        relayInfo.ChannelId,
 		PromptTokens:     summary.PromptTokens,
 		CompletionTokens: summary.CompletionTokens,
+		TokenUsed:        summary.TokenUsed,
 		ModelName:        logModel,
 		TokenName:        summary.TokenName,
 		Quota:            summary.Quota,
