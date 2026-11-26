@@ -323,9 +323,16 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	summary.ImageTokens = usage.PromptTokensDetails.ImageTokens
 	summary.AudioTokens = usage.PromptTokensDetails.AudioTokens
 	legacyClaudeDerived := isLegacyClaudeDerivedOpenAIUsage(relayInfo, usage)
+	// The OpenRouter adjustment converts OpenRouter's OpenAI-style totals, whose
+	// prompt holds the cached prefix, into Claude semantics. An original Claude
+	// snapshot is already in Claude semantics: converting it again would price
+	// the uncached input as max(input - cache, 0). A snapshot reaches this
+	// channel type when the upstream is another new-api, which serializes its
+	// billing_usage sidecar into OpenAI-format responses.
 	isOpenRouterClaudeBilling := relayInfo.ChannelMeta != nil &&
 		relayInfo.ChannelType == constant.ChannelTypeOpenRouter &&
-		summary.IsClaudeUsageSemantic
+		summary.IsClaudeUsageSemantic &&
+		!hasClaudeUsageSnapshot(usage)
 	// Taken before the OpenRouter adjustment below rewrites PromptTokens for
 	// pricing; see reportableTokenUsed.
 	summary.TokenUsed = reportableTokenUsed(ctx, relayInfo, usage, summary, legacyClaudeDerived, isOpenRouterClaudeBilling)
