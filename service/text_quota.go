@@ -39,8 +39,8 @@ type textQuotaSummary struct {
 	PromptTokens     int
 	CompletionTokens int
 	TotalTokens      int
-	// TokenUsed is the reportable total of tokens the upstream consumed, cache
-	// reads and cache writes included, because upstream bills them.
+	// TokenUsed is the usage-statistics total, cache included; see
+	// reportableTokenUsed.
 	//
 	// It is display-only: no settlement path reads it. It must stay separate
 	// from TotalTokens, which is stuffed into a dto.Usage and handed to tiered
@@ -94,6 +94,58 @@ func cacheWriteTokensTotal(summary textQuotaSummary) int {
 		return splitCacheWriteTokens
 	}
 	return summary.CacheCreationTokens
+}
+
+// reportableTokenUsed is the token total behind the usage dashboard, the flow
+// diagram and the model ranking: every slice the upstream processed, cache
+// reads and cache writes included, because upstream bills them. It is
+// display-only, and it must read summary before the OpenRouter adjustment
+// rewrites PromptTokens for pricing.
+//
+// Dialects disagree about whether prompt_tokens holds the cached prefix, so the
+// origin of the usage decides:
+//   - An original Claude snapshot reports input, cache read and cache write as
+//     separate slices, and its cache read never passed through this relay's
+//     cache read amplification, which only rewrites the wire usage.
+//   - Without a snapshot, the pricing below is the authority. It prices prompt
+//     as cache-exclusive for Anthropic semantics and for legacy Claude-derived
+//     OpenAI payloads, and as cache-inclusive otherwise: OpenAI, Gemini, and
+//     OpenRouter, whose cache slices it subtracts from prompt.
+func reportableTokenUsed(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, summary textQuotaSummary, legacyClaudeDerived bool, isOpenRouterClaudeBilling bool) int {
+	cacheRead := summary.CacheTokens
+	cacheWrite := cacheWriteTokensTotal(summary)
+	var total int
+	var clamped bool
+	switch {
+	case hasClaudeUsageSnapshot(usage):
+		total, clamped = model.SumReportedTokens(summary.PromptTokens, cacheRead, cacheWrite, summary.CompletionTokens)
+	case (summary.IsClaudeUsageSemantic && !isOpenRouterClaudeBilling) || legacyClaudeDerived:
+		// This cache read is the wire figure. When this relay amplified it
+		// for pricing, count the upstream's number: the multiplier is a
+		// price, not a token count.
+		if relayInfo.OriginalCachedTokens > 0 {
+			cacheRead = relayInfo.OriginalCachedTokens
+		}
+		total, clamped = model.SumReportedTokens(summary.PromptTokens, cacheRead, cacheWrite, summary.CompletionTokens)
+	default:
+		total, clamped = model.SumReportedTokens(summary.PromptTokens, summary.CompletionTokens)
+	}
+	if clamped {
+		logger.LogWarn(ctx, common.LogText("reported token usage out of range, clamped for usage statistics: prompt=%d completion=%d cache_read=%d cache_write=%d total=%d",
+			summary.PromptTokens, summary.CompletionTokens, cacheRead, cacheWrite, total))
+	}
+	return total
+}
+
+// hasClaudeUsageSnapshot reports whether usage was canonicalized from an
+// original Claude Messages usage snapshot (dto.BillingUsage.CanonicalUsage),
+// as opposed to wire fields that merely carry Anthropic semantics.
+func hasClaudeUsageSnapshot(usage *dto.Usage) bool {
+	return usage != nil &&
+		usage.UsageSemantic == dto.BillingUsageSemanticAnthropic &&
+		usage.UsageSource == dto.BillingUsageSourceClaudeMessages &&
+		usage.BillingUsage != nil &&
+		dto.HasClaudeUsageTokens(usage.BillingUsage.ClaudeUsage)
 }
 
 func isLegacyClaudeDerivedOpenAIUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) bool {
@@ -274,6 +326,9 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	isOpenRouterClaudeBilling := relayInfo.ChannelMeta != nil &&
 		relayInfo.ChannelType == constant.ChannelTypeOpenRouter &&
 		summary.IsClaudeUsageSemantic
+	// Taken before the OpenRouter adjustment below rewrites PromptTokens for
+	// pricing; see reportableTokenUsed.
+	summary.TokenUsed = reportableTokenUsed(ctx, relayInfo, usage, summary, legacyClaudeDerived, isOpenRouterClaudeBilling)
 
 	if isOpenRouterClaudeBilling {
 		summary.PromptTokens -= summary.CacheTokens
@@ -298,26 +353,6 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	dCacheTokensForBase := dCacheTokens
 	if relayInfo.OriginalCachedTokens > 0 {
 		dCacheTokensForBase = decimal.NewFromInt(int64(relayInfo.OriginalCachedTokens))
-	}
-	// token_used counts every slice the upstream bills, cache included. The two
-	// dialects disagree about prompt_tokens: Anthropic's input_tokens EXCLUDES
-	// cache, while OpenAI's and Gemini's prompt_tokens INCLUDES the cached
-	// prefix. The pricing block below proves which is which by subtracting the
-	// cached slice only for non-Anthropic semantics, so mirroring that exact
-	// predicate keeps the reported total in step with what was charged.
-	//
-	// OriginalCachedTokens wins over CacheTokens because
-	// CacheReadAmplificationRatio multiplies the latter for pricing: that
-	// multiplier is a price, not a physical token count.
-	realCacheRead := summary.CacheTokens
-	if relayInfo.OriginalCachedTokens > 0 {
-		realCacheRead = relayInfo.OriginalCachedTokens
-	}
-	summary.TokenUsed = summary.PromptTokens + summary.CompletionTokens
-	if summary.IsClaudeUsageSemantic {
-		// Also covers OpenRouter-Claude, whose PromptTokens had both cache
-		// slices removed above: adding them back restores the upstream total.
-		summary.TokenUsed += realCacheRead + cacheWriteTokensTotal(summary)
 	}
 	dImageTokens := decimal.NewFromInt(int64(summary.ImageTokens))
 	dAudioTokens := decimal.NewFromInt(int64(summary.AudioTokens))
