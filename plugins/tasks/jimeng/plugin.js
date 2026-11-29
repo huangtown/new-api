@@ -1,16 +1,60 @@
+const SEEDANCE_MODEL = "seedance-2.5-m1";
+const SEEDANCE_RESOLUTIONS = ["480p", "720p", "1080p"];
+// Set this to false to stop charging reference-video duration while keeping
+// reference-video requests enabled.
+const SEEDANCE_BILL_REFERENCE_DURATION = true;
+const SEEDANCE_MAX_REFERENCE_VIDEO_SECONDS = 30;
+const SEEDANCE_USAGE_SCHEMA = {
+  seconds: {
+    type: "number",
+    unit: "second",
+    description: { en: "Video generation unit price", zh: "视频生成单价" },
+  },
+  input_video_seconds: {
+    type: "number",
+    unit: "second",
+    description: { en: "Input video unit price", zh: "输入视频单价" },
+  },
+  resolution: {
+    enum: SEEDANCE_RESOLUTIONS,
+    enumLabels: {
+      "480p": { en: "480p", zh: "480p" },
+      "720p": { en: "720p", zh: "720p" },
+      "1080p": { en: "1080p", zh: "1080p" },
+    },
+    description: { en: "Output video resolution", zh: "输出视频分辨率" },
+  },
+  video_input: {
+    enum: ["none", "video"],
+    enumLabels: {
+      none: { en: "No reference video", zh: "无视频参考" },
+      video: { en: "With reference video", zh: "带视频参考" },
+    },
+    description: { en: "Reference video input", zh: "视频参考输入" },
+  },
+};
+const SEEDANCE_USAGE_EXAMPLES = [
+  { label: "480p · 无视频参考 · 5s", facts: { seconds: 5, input_video_seconds: 0, resolution: "480p", video_input: "none" } },
+  { label: "480p · 带视频参考 · 5s + 10s", facts: { seconds: 5, input_video_seconds: 10, resolution: "480p", video_input: "video" } },
+  { label: "720p · 无视频参考 · 5s", facts: { seconds: 5, input_video_seconds: 0, resolution: "720p", video_input: "none" } },
+  { label: "720p · 带视频参考 · 5s + 10s", facts: { seconds: 5, input_video_seconds: 10, resolution: "720p", video_input: "video" } },
+  { label: "1080p · 无视频参考 · 5s", facts: { seconds: 5, input_video_seconds: 0, resolution: "1080p", video_input: "none" } },
+  { label: "1080p · 带视频参考 · 5s + 10s", facts: { seconds: 5, input_video_seconds: 10, resolution: "1080p", video_input: "video" } },
+];
+
 export const meta = {
   apiVersion: 1,
   key: "jimeng",
   name: "Jimeng",
   icon: "Jimeng.Color",
   description: {
-    en: "Volcengine Jimeng video generation (text-to-video, image-to-video, and first-and-last-frame)",
-    zh: "火山引擎即梦视频生成（文生视频、图生视频、首尾帧）",
+    en: "Volcengine Jimeng video generation (text-to-video, image-to-video, first-and-last-frame, and reference media)",
+    zh: "火山引擎即梦视频生成（文生视频、图生视频、首尾帧和参考素材）",
   },
-  version: "1.1.0",
+  version: "1.4.5",
   author: { name: "QuantumNous" },
   channelTypes: [51],
-  models: ["jimeng_vgfm_t2v_l20"],
+  models: ["jimeng_vgfm_t2v_l20", SEEDANCE_MODEL],
   fetchMode: "per_task",
   upstreams: ["vendor", "new_api"],
   usageSchema: {
@@ -41,6 +85,7 @@ export const meta = {
     { label: "3.0 Pro 5s", facts: { seconds: 5, product: "v30_pro" } },
     { label: "3.0 Pro 10s", facts: { seconds: 10, product: "v30_pro" } },
   ],
+  usageProfiles: [{ models: [SEEDANCE_MODEL], schema: SEEDANCE_USAGE_SCHEMA, examples: SEEDANCE_USAGE_EXAMPLES }],
   protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
   routes: [{ method: "POST", path: "/jimeng/", type: "dynamic", decode: "decodeRequest", render: "renderTask" }],
 };
@@ -220,6 +265,155 @@ function productForReqKey(reqKey) {
   return "s2_pro";
 }
 
+function isSeedanceReqKey(reqKey) {
+  return String(reqKey || "").trim() === SEEDANCE_MODEL;
+}
+
+function isLikelyVideoURL(value) {
+  const path = String(value || "")
+    .toLowerCase()
+    .split("?")[0]
+    .split("#")[0];
+  return [".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"].some(function (suffix) {
+    return path.endsWith(suffix);
+  });
+}
+
+function seedanceResolution(req) {
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const raw = String(metadata.resolution || body.resolution || metadata.size || body.size || "")
+    .trim()
+    .toLowerCase();
+  if (SEEDANCE_RESOLUTIONS.includes(raw)) return raw;
+  const parts = raw.split("x").map(Number);
+  if (parts.length === 2 && parts.every(Number.isFinite)) {
+    const longest = Math.max(parts[0], parts[1]);
+    if (longest >= 1600) return "1080p";
+    if (longest >= 1000) return "720p";
+    if (longest > 0) return "480p";
+  }
+  return "720p";
+}
+
+function seedanceVideoInput(req) {
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const content = Array.isArray(metadata.content) ? metadata.content : Array.isArray(body.content) ? body.content : [];
+  if (
+    content.some(function (item) {
+      return item && typeof item === "object" && ["video", "video_url", "input_video", "reference_video"].includes(String(item.type || "").toLowerCase());
+    })
+  ) {
+    return "video";
+  }
+  if (trimmed(metadata.video_url || metadata.input_video || body.video_url || body.input_video)) return "video";
+  if (
+    Array.isArray(body.images) &&
+    body.images.some(function (item) {
+      if (typeof item === "string") return isLikelyVideoURL(item);
+      return (
+        item &&
+        typeof item === "object" &&
+        String(item.mimeType || item.type || "")
+          .toLowerCase()
+          .startsWith("video/")
+      );
+    })
+  ) {
+    return "video";
+  }
+  if (isLikelyVideoURL(body.input_reference || metadata.input_reference)) return "video";
+  if (Array.isArray(body.video_urls) && body.video_urls.length > 0) return "video";
+  if (seedanceRequestURLs(req, "video_urls").length > 0) return "video";
+  if (seedanceRequestURLs(req, "referenceVideos").length > 0) return "video";
+  return "none";
+}
+
+function seedanceSeconds(req) {
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const raw = body.seconds ?? body.duration ?? metadata.seconds ?? metadata.duration;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds <= 0) return 5;
+  return Math.min(seconds, 3600);
+}
+
+function seedanceReferenceSeconds(req) {
+  if (!SEEDANCE_BILL_REFERENCE_DURATION || seedanceVideoInput(req) !== "video") return 0;
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const content = Array.isArray(metadata.content) ? metadata.content : Array.isArray(body.content) ? body.content : [];
+  const candidates = [
+    body.reference_video_duration_seconds,
+    body.input_video_duration,
+    body.reference_video_duration,
+    body.reference_duration,
+    metadata.reference_video_duration_seconds,
+    metadata.input_video_duration,
+    metadata.reference_video_duration,
+    metadata.reference_duration,
+    body.video_duration,
+    metadata.video_duration,
+  ];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    if (!["video", "video_url", "input_video", "reference_video"].includes(String(item.type || "").toLowerCase())) continue;
+    candidates.push(item.duration, item.duration_seconds, item.video_duration, item.input_video_duration);
+  }
+  let references = [];
+  if (Array.isArray(body.referenceVideos)) references = body.referenceVideos;
+  else if (Array.isArray(metadata.referenceVideos)) references = metadata.referenceVideos;
+  for (const item of references) {
+    if (!item || typeof item !== "object") continue;
+    candidates.push(item.duration, item.duration_seconds, item.video_duration, item.input_video_duration);
+  }
+  for (const candidate of candidates) {
+    if (candidate === undefined || candidate === null || candidate === "") continue;
+    const seconds = Number(candidate);
+    if (!Number.isFinite(seconds) || seconds < 0 || seconds > SEEDANCE_MAX_REFERENCE_VIDEO_SECONDS) {
+      throw new Error("reference video duration must be between 0 and 30 seconds");
+    }
+    return seconds;
+  }
+  // A reference file has no duration in the OpenAI multipart envelope. Reserve
+  // the provider's maximum and replace it with measured usage on completion.
+  return SEEDANCE_MAX_REFERENCE_VIDEO_SECONDS;
+}
+
+function seedanceURLList(value) {
+  if (!Array.isArray(value)) return [];
+  const urls = [];
+  for (const item of value) {
+    let url = item;
+    if (item && typeof item === "object") url = item.url || item.video_url || item.image_url || item.audio_url;
+    if (trimmed(url)) urls.push(trimmed(url));
+  }
+  return urls;
+}
+
+function seedanceRequestURLs(req, field) {
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const direct = seedanceURLList(body[field]);
+  return direct.length ? direct : seedanceURLList(metadata[field]);
+}
+
+function seedanceContentVideoURLs(req) {
+  const body = req || {};
+  const metadata = body.metadata || {};
+  const content = Array.isArray(metadata.content) ? metadata.content : Array.isArray(body.content) ? body.content : [];
+  const urls = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") continue;
+    if (!["video", "video_url", "input_video", "reference_video"].includes(String(item.type || "").toLowerCase())) continue;
+    let source = item.video_url || item.input_video || item.url;
+    if (source && typeof source === "object") source = source.url;
+    if (trimmed(source)) urls.push(trimmed(source));
+  }
+  return urls;
+}
+
 function submitImageCount(req) {
   const metadata = (req && req.metadata) || {};
   const binaryCount = Array.isArray(metadata.binary_data_base64) ? metadata.binary_data_base64.length : 0;
@@ -236,6 +430,7 @@ function submitReqKey(ctx) {
 }
 
 function outboundSeconds(req, reqKey) {
+  if (isSeedanceReqKey(reqKey)) return seedanceSeconds(req);
   if (!isV3ReqKey(reqKey)) return 5;
   const metadata = (req && req.metadata) || {};
   if (Number(metadata.frames) === 241) return 10;
@@ -269,6 +464,8 @@ function outboundAspectRatio(req) {
   const metadata = (req && req.metadata) || {};
   if (ASPECT_RATIOS.indexOf(metadata.aspect_ratio) >= 0) return metadata.aspect_ratio;
   if (ASPECT_RATIOS.indexOf(req && req.aspect_ratio) >= 0) return req.aspect_ratio;
+  if (ASPECT_RATIOS.indexOf(metadata.ratio) >= 0) return metadata.ratio;
+  if (ASPECT_RATIOS.indexOf(req && req.ratio) >= 0) return req.ratio;
   if (req && req.size) return aspectRatioFromSize(req.size);
   return "";
 }
@@ -291,6 +488,10 @@ function queryReqKey(ctx) {
 
 function validateSecondsForReqKey(reqKey, seconds) {
   const n = Number(seconds);
+  if (isSeedanceReqKey(reqKey)) {
+    if (!Number.isInteger(n) || n <= 0 || n > 3600) throw new Error("seconds must be an integer between 1 and 3600");
+    return n;
+  }
   if (isV3ReqKey(reqKey)) {
     if (n !== 5 && n !== 10) throw new Error("seconds must be 5 or 10");
     return n;
@@ -310,40 +511,75 @@ export function buildSubmitRequest(ctx) {
   const req = ctx.requestBody || {};
   const metadata = req.metadata || {};
   const images = req.images || [];
+  const upstreamModel = String(ctx.upstreamModel || ctx.model || req.model || "").trim();
   const body = {
-    req_key: ctx.upstreamModel,
+    req_key: upstreamModel,
     prompt: req.prompt || undefined,
     seed: 0,
   };
   const aspectRatio = outboundAspectRatio(req);
   if (aspectRatio) body.aspect_ratio = aspectRatio;
+  const seedanceVideo = isSeedanceReqKey(upstreamModel) && seedanceVideoInput(req) === "video";
   if (images.length) {
-    if (String(images[0]).startsWith("http")) body.image_urls = images;
+    if (seedanceVideo && String(images[0]).startsWith("http")) body.video_urls = images;
+    else if (String(images[0]).startsWith("http")) body.image_urls = images;
     else body.binary_data_base64 = images.map(filePlaceholder);
   }
-  ["req_key", "binary_data_base64", "image_urls", "prompt", "seed", "aspect_ratio", "frames"].forEach(function (key) {
+  ["req_key", "binary_data_base64", "image_urls", "video_urls", "prompt", "seed", "aspect_ratio", "frames"].forEach(function (key) {
     if (metadata[key] === undefined || metadata[key] === null) return;
     if (key === "aspect_ratio" && !String(metadata[key]).trim()) return;
     body[key] = metadata[key];
   });
+  if (isSeedanceReqKey(upstreamModel)) {
+    let videoURLs = seedanceRequestURLs(req, "video_urls");
+    if (!videoURLs.length) videoURLs = seedanceRequestURLs(req, "referenceVideos");
+    if (videoURLs.length) body.video_urls = videoURLs;
+    if (!body.video_urls && trimmed(req.video_url || metadata.video_url)) body.video_urls = [trimmed(req.video_url || metadata.video_url)];
+    if (!body.video_urls && isLikelyVideoURL(req.input_reference || metadata.input_reference)) {
+      body.video_urls = [trimmed(req.input_reference || metadata.input_reference)];
+    }
+    if (!body.video_urls) {
+      const contentVideoURLs = seedanceContentVideoURLs(req);
+      if (contentVideoURLs.length) body.video_urls = contentVideoURLs;
+    }
+    if (!body.image_urls) {
+      const imageURLs = seedanceRequestURLs(req, "image_urls");
+      const referenceImageURLs = imageURLs.length ? imageURLs : seedanceRequestURLs(req, "referenceImages");
+      if (referenceImageURLs.length) body.image_urls = referenceImageURLs;
+    }
+    const audioURLs = seedanceRequestURLs(req, "audio_urls");
+    const referenceAudioURLs = audioURLs.length ? audioURLs : seedanceRequestURLs(req, "referenceAudios");
+    if (referenceAudioURLs.length) body.audio_urls = referenceAudioURLs;
+  }
   if (Array.isArray(body.binary_data_base64)) body.binary_data_base64 = body.binary_data_base64.map(filePlaceholder);
   const binaryCount = Array.isArray(body.binary_data_base64) ? body.binary_data_base64.length : 0;
   const urlCount = Array.isArray(body.image_urls) ? body.image_urls.length : 0;
   const metadataImageCount = binaryCount + urlCount;
   const imageCount = metadataImageCount > 0 ? metadataImageCount : images.length;
   body.req_key = convertedReqKey(body.req_key, imageCount);
+  if (isSeedanceReqKey(body.req_key)) {
+    body.duration = seedanceSeconds(req);
+    body.resolution = seedanceResolution(req);
+  }
   if (isV3ReqKey(body.req_key) && (body.frames === undefined || body.frames === null)) {
     body.frames = outboundSeconds(req, body.req_key) === 10 ? 241 : 121;
   }
   if (!isV3ReqKey(body.req_key)) delete body.frames;
 
   const ordered = { req_key: body.req_key };
+  if (isSeedanceReqKey(body.req_key)) ordered.model = upstreamModel;
   if (body.binary_data_base64 && body.binary_data_base64.length) ordered.binary_data_base64 = body.binary_data_base64;
   if (body.image_urls && body.image_urls.length) ordered.image_urls = body.image_urls;
+  if (body.video_urls && body.video_urls.length) ordered.video_urls = body.video_urls;
+  if (body.audio_urls && body.audio_urls.length) ordered.audio_urls = body.audio_urls;
   if (body.prompt) ordered.prompt = body.prompt;
   ordered.seed = body.seed;
   if (body.aspect_ratio) ordered.aspect_ratio = body.aspect_ratio;
   if (body.frames) ordered.frames = body.frames;
+  if (isSeedanceReqKey(body.req_key)) {
+    ordered.duration = body.duration;
+    ordered.resolution = body.resolution;
+  }
   const url = endpoint(ctx, "CVSync2AsyncSubmitTask");
   const bodyText = JSON.stringify(ordered);
   return {
@@ -357,24 +593,74 @@ export function buildSubmitRequest(ctx) {
 
 export function parseSubmitResponse(ctx, resp) {
   const body = resp.body || {};
-  if (body.code !== 10000) throw new Error(body.message || "jimeng submit failed");
-  if (!body.data || !body.data.task_id) throw new Error("missing task_id");
-  return { taskId: body.data.task_id, taskData: Object.assign({}, body, { req_key: submitReqKey(ctx) }), state: { req_key: submitReqKey(ctx) } };
+  if (body.code === 10000) {
+    if (!body.data || !body.data.task_id) throw new Error("missing task_id");
+    return { taskId: body.data.task_id, taskData: Object.assign({}, body, { req_key: submitReqKey(ctx) }), state: { req_key: submitReqKey(ctx) } };
+  }
+  const genericData = body.data && typeof body.data === "object" ? body.data : {};
+  const genericTaskId = body.task_id || body.id || genericData.task_id || genericData.id;
+  if (genericTaskId) {
+    return {
+      taskId: String(genericTaskId),
+      taskData: Object.assign({}, body, { req_key: submitReqKey(ctx) }),
+      state: { req_key: submitReqKey(ctx), protocol: "openai_video" },
+    };
+  }
+  throw new Error(body.message || "jimeng submit failed");
 }
 
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return null;
   const reqKey = submitReqKey(ctx);
+  if (isSeedanceReqKey(reqKey)) {
+    const request = ctx.requestBody || {};
+    return {
+      seconds: seedanceSeconds(request),
+      input_video_seconds: seedanceReferenceSeconds(request),
+      resolution: seedanceResolution(request),
+      video_input: seedanceVideoInput(request),
+    };
+  }
   return { seconds: outboundSeconds(ctx.requestBody || {}, reqKey), product: productForReqKey(reqKey) };
 }
 
 export function buildQueryRequest(ctx) {
+  if (ctx.state && ctx.state.protocol === "openai_video") {
+    return {
+      url: ctx.baseUrl + "/v1/videos/" + encodeURIComponent(ctx.taskId),
+      method: "GET",
+      headers: { Accept: "application/json", Authorization: "Bearer " + ctx.apiKey },
+    };
+  }
   const body = JSON.stringify({ req_key: queryReqKey(ctx), task_id: ctx.taskId });
   const url = endpoint(ctx, "CVSync2AsyncGetResult");
   return { url: url, method: "POST", headers: requestHeaders(ctx, "POST", url, body), body: body };
 }
 
 export function parseTaskResult(ctx, body) {
+  if (ctx && ctx.state && ctx.state.protocol === "openai_video") {
+    const status = String(body.status || (body.data && body.data.status) || "").toLowerCase();
+    const statusMap = {
+      queued: "QUEUED",
+      pending: "QUEUED",
+      in_progress: "IN_PROGRESS",
+      processing: "IN_PROGRESS",
+      completed: "SUCCESS",
+      succeeded: "SUCCESS",
+      failed: "FAILURE",
+    };
+    const mappedStatus = statusMap[status];
+    if (!mappedStatus) return { status: "UNKNOWN", reason: "unrecognized status: " + status };
+    const result = { status: mappedStatus, progress: mappedStatus === "SUCCESS" || mappedStatus === "FAILURE" ? "100%" : "50%" };
+    if (mappedStatus === "FAILURE") {
+      result.reason = (body.error && body.error.message) || body.fail_reason || body.message || "task failed";
+    }
+    if (mappedStatus === "SUCCESS") {
+      const url = genericVideoURL(body);
+      if (url) result.url = url;
+    }
+    return result;
+  }
   const data = body.data || {};
   if (body.code !== 10000) {
     return { code: body.code || 0, status: "FAILURE", progress: "100%", reason: body.message || "" };
@@ -392,6 +678,15 @@ export function parseTaskResult(ctx, body) {
   return { code: 0, status: "UNKNOWN", reason: "unrecognized status: " + String(data.status || "") };
 }
 
+function genericVideoURL(value) {
+  const body = value && typeof value === "object" ? value : {};
+  const data = body.data && typeof body.data === "object" ? body.data : {};
+  const output = body.output && typeof body.output === "object" ? body.output : {};
+  const result = body.result && typeof body.result === "object" ? body.result : {};
+  const video = body.video && typeof body.video === "object" ? body.video : {};
+  return trimmed(body.video_url || body.url || data.video_url || data.url || output.video_url || output.url || result.video_url || result.url || video.url);
+}
+
 function artifactData(ctx) {
   const data = (ctx && ctx.data) || {};
   if (data.data && typeof data.data === "object" && data.data.task_id && Object.prototype.hasOwnProperty.call(data.data, "data")) return data.data.data || {};
@@ -399,19 +694,55 @@ function artifactData(ctx) {
 }
 
 export function listArtifacts(task) {
-  const url = (artifactData(task).data || {}).video_url;
-  return task.status === "SUCCESS" && String(url || "").trim() ? [{ key: "video", type: "video" }] : [];
+  const url = genericVideoURL(artifactData(task)) || (artifactData(task).data || {}).video_url;
+  const state = task && task.state && typeof task.state === "object" ? task.state : {};
+  if (task.status !== "SUCCESS") return [];
+  if (String(url || "").trim() || state.protocol === "openai_video") return [{ key: "video", type: "video" }];
+  return [];
 }
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
-  const url = String((artifactData(ctx).data || {}).video_url || "").trim();
+  if (ctx.state && ctx.state.protocol === "openai_video") {
+    return {
+      url: ctx.baseUrl + "/v1/videos/" + encodeURIComponent(ctx.upstreamTaskId || ctx.taskId) + "/content",
+      method: ctx.clientRequest.method,
+      headers: { Accept: "application/json", Authorization: "Bearer " + ctx.apiKey },
+    };
+  }
+  const url = genericVideoURL(artifactData(ctx)) || String((artifactData(ctx).data || {}).video_url || "").trim();
   if (!url) throw new Error("artifact_not_found");
   return { url: url, method: ctx.clientRequest.method, credentialless: true };
 }
 
-export function extractUsageOnComplete() {
-  return null;
+export function extractUsageOnComplete(task, _result, body) {
+  const model = task && (task.upstreamModel || task.model);
+  if (!isSeedanceReqKey(model)) return null;
+  const payload = body && typeof body === "object" ? body : {};
+  const data = payload.data && typeof payload.data === "object" ? payload.data : payload;
+  const usage = data.usage && typeof data.usage === "object" ? data.usage : payload.usage && typeof payload.usage === "object" ? payload.usage : {};
+  const rawSeconds = usage.output_video_duration ?? usage.output_duration ?? data.output_video_duration ?? data.output_duration ?? data.seconds;
+  const seconds = Number(rawSeconds);
+  const facts = {};
+  if (Number.isFinite(seconds) && seconds > 0) facts.seconds = Math.min(seconds, 3600);
+  if (SEEDANCE_BILL_REFERENCE_DURATION) {
+    const rawReferenceSeconds =
+      usage.input_video_duration ??
+      usage.input_seconds ??
+      usage.reference_video_duration ??
+      usage.reference_video_duration_seconds ??
+      data.input_video_duration ??
+      data.input_seconds ??
+      data.reference_video_duration ??
+      data.reference_video_duration_seconds;
+    const referenceSeconds = Number(rawReferenceSeconds);
+    if (Number.isFinite(referenceSeconds) && referenceSeconds >= 0 && referenceSeconds <= SEEDANCE_MAX_REFERENCE_VIDEO_SECONDS) {
+      facts.input_video_seconds = referenceSeconds;
+    }
+  }
+  const rawResolution = data.resolution ?? data.size;
+  if (rawResolution !== undefined) facts.resolution = seedanceResolution({ resolution: rawResolution });
+  return Object.keys(facts).length ? facts : null;
 }
 
 export const protocols = {
@@ -433,8 +764,14 @@ export const protocols = {
       delete metadata.images;
       delete metadata.image;
       const requestBody = { model: model, prompt: prompt, metadata: metadata };
+      const upstreamModel = trimmed(ctx.upstreamModel || model);
       if (Object.prototype.hasOwnProperty.call(req, "seconds")) requestBody.duration = req.seconds;
       else if (Object.prototype.hasOwnProperty.call(req, "duration")) requestBody.duration = req.duration;
+      if (isSeedanceReqKey(upstreamModel) && requestBody.duration !== undefined) {
+        requestBody.duration = validateSecondsForReqKey(upstreamModel, requestBody.duration);
+      }
+      if (Object.prototype.hasOwnProperty.call(req, "resolution")) requestBody.resolution = req.resolution;
+      else if (Object.prototype.hasOwnProperty.call(req, "size")) requestBody.size = req.size;
       return { kind: "submit", model: model, action: "text_to_video", requestBody: requestBody };
     },
     renderEvents: function (ctx, task, previousState) {
@@ -501,6 +838,7 @@ protocols.openai_video = {
     if (!ctx.body || (ctx.body.kind !== "json" && ctx.body.kind !== "multipart")) throw new Error("JSON or multipart body required");
     let req;
     let hasInputReferenceFile = false;
+    let inputReferenceMimeType = "";
     if (ctx.body.kind === "json") {
       if (!ctx.body.value || Array.isArray(ctx.body.value)) throw new Error("JSON object required");
       req = Object.assign({}, ctx.body.value);
@@ -519,6 +857,7 @@ protocols.openai_video = {
         if (file.field !== "input_reference") throw new Error("unexpected file field: " + file.field);
         if (hasInputReferenceFile) throw new Error("input_reference must be provided once");
         hasInputReferenceFile = true;
+        inputReferenceMimeType = String(file.mimeType || file.contentType || "");
       }
       if (req.metadata !== undefined) {
         let parsed;
@@ -534,7 +873,7 @@ protocols.openai_video = {
       else if (req.duration !== undefined) req.seconds = Number(req.duration);
     }
     if (hasInputReferenceFile) {
-      req.images = [{ __fileRef: "request_file:input_reference", encoding: "base64", maxBytes: 4928307 }];
+      req.images = [{ __fileRef: "request_file:input_reference", encoding: "base64", mimeType: inputReferenceMimeType || undefined, maxBytes: 4928307 }];
     } else {
       const image = trimmed(req.input_reference || req.image);
       if (image && (!Array.isArray(req.images) || req.images.length === 0)) req.images = [image];
