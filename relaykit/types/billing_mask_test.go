@@ -3,7 +3,34 @@ package types
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 )
+
+func TestThinkingSignatureErrorClientMessage(t *testing.T) {
+	const message = "messages.1.content.0: Invalid `signature` in `thinking` block"
+	const note = " (account-pool refuse in https://codinggreat.cc)"
+	upstream := OpenAIError{Message: message, Type: "invalid_request_error"}
+	e := WithOpenAIError(upstream, 400)
+	assert.Equal(t, message+note, e.ToOpenAIError().Message)
+	assert.Equal(t, message+note, e.ToClaudeError().Message)
+	assert.Equal(t, message, e.Error())
+	assert.Equal(t, message, e.RenderedMessage())
+
+	e.SetMessage(message + " (request id: req_123)")
+	assert.Equal(t, message+note+" (request id: req_123)", e.ToClaudeError().Message)
+
+	repeated := WithClaudeError(ClaudeError{Message: message + note}, 400)
+	assert.Equal(t, message+note, repeated.ToClaudeError().Message)
+
+	upstream.Message = "api.example.com: " + message
+	assert.Equal(t, "***.***.com: "+message+note, WithOpenAIError(upstream, 400).ToOpenAIError().Message)
+	upstream.Message = "Invalid `signature` in `tool_use` block"
+	assert.Equal(t, upstream.Message, WithOpenAIError(upstream, 400).ToClaudeError().Message)
+
+	e.ApplyBillingMask(524, "Contact support@example.com")
+	assert.Equal(t, "Contact support@example.com", e.ToClaudeError().Message)
+}
 
 // Regression test: an unconfigured (empty) keyword list must NOT mask errors.
 // strings.Split("", ",") yields []string{""}, and strings.Contains(s, "") is

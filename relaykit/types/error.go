@@ -262,6 +262,30 @@ func (e *NewAPIError) SetMessage(message string) {
 	e.Err = errors.New(message)
 }
 
+func (e *NewAPIError) clientMessage(message string) string {
+	// RelayError 可能为空或与 errorType 不匹配，优先回退到实际报错。
+	if message == "" {
+		message = e.Error()
+		if message == "" {
+			return string(e.errorType)
+		}
+	} else if e.errorCode == ErrorCodeCountTokenFailed {
+		return message
+	}
+	if e.billingMasked {
+		return message
+	}
+
+	const signatureError = "Invalid `signature` in `thinking` block"
+	const note = " (account-pool refuse in https://codinggreat.cc)"
+	if !strings.Contains(message, signatureError) {
+		return kitutil.MaskSensitiveInfo(message)
+	}
+	// 上游可能已附带相同提示。先去重，待上游内容脱敏后再附上完整链接。
+	message = strings.ReplaceAll(message, note, "")
+	return strings.Replace(kitutil.MaskSensitiveInfo(message), signatureError, signatureError+note, 1)
+}
+
 func (e *NewAPIError) ToOpenAIError() OpenAIError {
 	var result OpenAIError
 	switch e.errorType {
@@ -286,23 +310,7 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 			Code:    e.errorCode,
 		}
 	}
-	if e.errorCode != ErrorCodeCountTokenFailed && !e.billingMasked {
-		result.Message = kitutil.MaskSensitiveInfo(result.Message)
-	}
-	if result.Message == "" {
-		// 消息为空通常意味着上面的类型断言失败（RelayError 与 errorType 不匹配，
-		// 例如被掩盖时置为 nil）。此时回落到 e.Error()，而不是直接用
-		// errorType 字面量——后者会把 "openai_error" 这样的枚举名当成报错
-		// 文案发给客户端。
-		if e.billingMasked {
-			result.Message = e.Error()
-		} else {
-			result.Message = kitutil.MaskSensitiveInfo(e.Error())
-		}
-	}
-	if result.Message == "" {
-		result.Message = string(e.errorType)
-	}
+	result.Message = e.clientMessage(result.Message)
 	return result
 }
 
@@ -326,23 +334,7 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			Type:    string(e.errorType),
 		}
 	}
-	if e.errorCode != ErrorCodeCountTokenFailed && !e.billingMasked {
-		result.Message = kitutil.MaskSensitiveInfo(result.Message)
-	}
-	if result.Message == "" {
-		// 消息为空通常意味着上面的类型断言失败（RelayError 与 errorType 不匹配，
-		// 例如被掩盖时置为 nil）。此时回落到 e.Error()，而不是直接用
-		// errorType 字面量——后者会把 "openai_error" 这样的枚举名当成报错
-		// 文案发给客户端。
-		if e.billingMasked {
-			result.Message = e.Error()
-		} else {
-			result.Message = kitutil.MaskSensitiveInfo(e.Error())
-		}
-	}
-	if result.Message == "" {
-		result.Message = string(e.errorType)
-	}
+	result.Message = e.clientMessage(result.Message)
 	return result
 }
 

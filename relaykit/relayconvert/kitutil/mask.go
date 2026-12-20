@@ -12,6 +12,12 @@ var (
 	maskIPPattern     = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
 	// maskApiKeyPattern matches patterns like 'api_key:xxx' or "api_key:xxx" to mask the API key value
 	maskApiKeyPattern = regexp.MustCompile(`(['"]?)api_key:([^\s'"]+)(['"]?)`)
+	// The domain matcher sees "messages.1.content" in "messages.1.content.0".
+	// Restrict the exception to known API fields so numeric host labels stay masked.
+	indexedFieldPathPattern = regexp.MustCompile(
+		`^(?:messages|choices|input|output|content|system|tools)\.\d+` +
+			`(?:\.(?:message|delta|content|function)(?:\.\d+)?)*` +
+			`\.(?:content|role|type|text|thinking|signature|arguments)$`)
 )
 
 // maskHostTail returns the tail parts of a domain/host that should be preserved.
@@ -118,6 +124,9 @@ func MaskSensitiveInfo(str string) string {
 
 	// Mask domain names without protocol (like openai.com, www.openai.com)
 	str = maskDomainPattern.ReplaceAllStringFunc(str, func(domain string) string {
+		if indexedFieldPathPattern.MatchString(domain) {
+			return domain
+		}
 		return maskHostForPlainDomain(domain)
 	})
 
