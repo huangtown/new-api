@@ -165,7 +165,7 @@ func (e *NewAPIError) MaskSensitiveError() string {
 	if e.errorCode == ErrorCodeCountTokenFailed {
 		return errStr
 	}
-	return kitutil.MaskSensitiveInfo(errStr)
+	return maskRelayErrorMessage(errStr)
 }
 
 func (e *NewAPIError) MaskSensitiveErrorWithStatusCode() string {
@@ -275,7 +275,11 @@ func (e *NewAPIError) clientMessage(message string) string {
 	if e.billingMasked {
 		return message
 	}
+	return maskRelayErrorMessage(message)
+}
 
+// 客户端响应和后台错误日志共用同一套脱敏与签名错误提示，保留原始错误用于策略匹配。
+func maskRelayErrorMessage(message string) string {
 	const signatureError = "Invalid `signature` in `thinking` block"
 	const note = " (account-pool refuse in https://codinggreat.cc)"
 	if !strings.Contains(message, signatureError) {

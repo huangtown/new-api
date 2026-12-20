@@ -7,11 +7,12 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestThinkingSignatureErrorClientMessage(t *testing.T) {
+func TestThinkingSignatureErrorResponseAndLog(t *testing.T) {
 	const message = "messages.1.content.0: Invalid `signature` in `thinking` block"
 	const note = " (account-pool refuse in https://codinggreat.cc)"
 	upstream := OpenAIError{Message: message, Type: "invalid_request_error"}
 	e := WithOpenAIError(upstream, 400)
+	assert.Equal(t, "status_code=400, "+message+note, e.MaskSensitiveErrorWithStatusCode())
 	assert.Equal(t, message+note, e.ToOpenAIError().Message)
 	assert.Equal(t, message+note, e.ToClaudeError().Message)
 	assert.Equal(t, message, e.Error())
@@ -22,9 +23,12 @@ func TestThinkingSignatureErrorClientMessage(t *testing.T) {
 
 	repeated := WithClaudeError(ClaudeError{Message: message + note}, 400)
 	assert.Equal(t, message+note, repeated.ToClaudeError().Message)
+	assert.Equal(t, "status_code=400, "+message+note, repeated.MaskSensitiveErrorWithStatusCode())
 
 	upstream.Message = "api.example.com: " + message
-	assert.Equal(t, "***.***.com: "+message+note, WithOpenAIError(upstream, 400).ToOpenAIError().Message)
+	mixed := WithOpenAIError(upstream, 400)
+	assert.Equal(t, "***.***.com: "+message+note, mixed.ToOpenAIError().Message)
+	assert.Equal(t, "status_code=400, ***.***.com: "+message+note, mixed.MaskSensitiveErrorWithStatusCode())
 	upstream.Message = "Invalid `signature` in `tool_use` block"
 	assert.Equal(t, upstream.Message, WithOpenAIError(upstream, 400).ToClaudeError().Message)
 
