@@ -40,6 +40,9 @@ type ErrorCode string
 const (
 	ErrorCodeInvalidRequest         ErrorCode = "invalid_request"
 	ErrorCodeSensitiveWordsDetected ErrorCode = "sensitive_words_detected"
+	ErrorCodeRequestRejected        ErrorCode = "request_rejected"
+	ErrorCodeRequestPluginFailed    ErrorCode = "request_plugin_failed"
+	ErrorCodeResponseRejected       ErrorCode = "response_rejected"
 	ErrorCodeViolationFeeGrokCSAM   ErrorCode = "violation_fee.grok.csam"
 
 	// new api error
@@ -154,25 +157,76 @@ func (e *NewAPIError) ErrorWithStatusCode() string {
 	return fmt.Sprintf("status_code=%d, %s", e.StatusCode, msg)
 }
 
-func (e *NewAPIError) MaskSensitiveError() string {
+// MaskSensitiveError masks the upstream addresses of the channel that produced
+// the error in the error text; see kitutil.MaskSensitiveInfo.
+func (e *NewAPIError) MaskSensitiveError(upstreamURLs ...string) string {
 	if e == nil {
 		return ""
 	}
 	if e.Err == nil {
 		return string(e.errorCode)
 	}
-	errStr := e.Err.Error()
-	if e.errorCode == ErrorCodeCountTokenFailed {
-		return errStr
-	}
-	return maskRelayErrorMessage(errStr)
+	return e.publicMessage(e.Err.Error(), upstreamURLs)
 }
 
-func (e *NewAPIError) MaskSensitiveErrorWithStatusCode() string {
+func (e *NewAPIError) publicMessage(message string, upstreamURLs []string) string {
+	if e.billingMasked {
+		return message
+	}
+	if kitutil.IsNetworkError(e.Err) || kitutil.PublicErrorText(message) != message {
+		return kitutil.NetworkErrorMessage
+	}
+	// Providers can put the address and port in separate metadata fields.
+	// WithOpenAIError also includes that metadata in the formatted message.
+	if len(e.Metadata) != 0 {
+		var detail any
+		if kitutil.Unmarshal(e.Metadata, &detail) != nil || containsNetworkErrorDetail(detail) {
+			return kitutil.NetworkErrorMessage
+		}
+	}
+	if e.errorCode == ErrorCodeCountTokenFailed {
+		return message
+	}
+	const signatureError = "Invalid `signature` in `thinking` block"
+	const note = " (account-pool refuse in https://codinggreat.cc)"
+	if !strings.Contains(message, signatureError) {
+		return kitutil.MaskSensitiveInfo(message, upstreamURLs...)
+	}
+	// Strip duplicate notices before redaction and append the site URL afterwards.
+	message = strings.ReplaceAll(message, note, "")
+	message = kitutil.MaskSensitiveInfo(message, upstreamURLs...)
+	return strings.Replace(message, signatureError, signatureError+note, 1)
+}
+
+func containsNetworkErrorDetail(detail any) bool {
+	switch value := detail.(type) {
+	case string:
+		return kitutil.PublicErrorText(value) != value
+	case []any:
+		for _, item := range value {
+			if containsNetworkErrorDetail(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for key, item := range value {
+			switch strings.ToLower(key) {
+			case "ip", "hostname", "host", "address", "port":
+				return true
+			}
+			if containsNetworkErrorDetail(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (e *NewAPIError) MaskSensitiveErrorWithStatusCode(upstreamURLs ...string) string {
 	if e == nil {
 		return ""
 	}
-	msg := e.MaskSensitiveError()
+	msg := e.MaskSensitiveError(upstreamURLs...)
 	if e.StatusCode == 0 {
 		return msg
 	}
@@ -262,35 +316,9 @@ func (e *NewAPIError) SetMessage(message string) {
 	e.Err = errors.New(message)
 }
 
-func (e *NewAPIError) clientMessage(message string) string {
-	// RelayError 可能为空或与 errorType 不匹配，优先回退到实际报错。
-	if message == "" {
-		message = e.Error()
-		if message == "" {
-			return string(e.errorType)
-		}
-	} else if e.errorCode == ErrorCodeCountTokenFailed {
-		return message
-	}
-	if e.billingMasked {
-		return message
-	}
-	return maskRelayErrorMessage(message)
-}
-
-// 客户端响应和后台错误日志共用同一套脱敏与签名错误提示，保留原始错误用于策略匹配。
-func maskRelayErrorMessage(message string) string {
-	const signatureError = "Invalid `signature` in `thinking` block"
-	const note = " (account-pool refuse in https://codinggreat.cc)"
-	if !strings.Contains(message, signatureError) {
-		return kitutil.MaskSensitiveInfo(message)
-	}
-	// 上游可能已附带相同提示。先去重，待上游内容脱敏后再附上完整链接。
-	message = strings.ReplaceAll(message, note, "")
-	return strings.Replace(kitutil.MaskSensitiveInfo(message), signatureError, signatureError+note, 1)
-}
-
-func (e *NewAPIError) ToOpenAIError() OpenAIError {
+// ToOpenAIError masks the upstream addresses in the message; pass those of the
+// channel that produced the error, or none when no channel did.
+func (e *NewAPIError) ToOpenAIError(upstreamURLs ...string) OpenAIError {
 	var result OpenAIError
 	switch e.errorType {
 	case ErrorTypeOpenAIError:
@@ -314,11 +342,31 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 			Code:    e.errorCode,
 		}
 	}
-	result.Message = e.clientMessage(result.Message)
+	if result.Message == "" {
+		result.Message = e.Error()
+	}
+	result.Message = e.publicMessage(result.Message, upstreamURLs)
+	if result.Message == kitutil.NetworkErrorMessage {
+		result.Metadata = nil
+		result.Param = ""
+	}
+	if kitutil.PublicErrorText(result.Param) != result.Param {
+		result.Param = ""
+	}
+	if kitutil.PublicErrorText(result.Type) != result.Type {
+		result.Type = string(ErrorTypeUpstreamError)
+	}
+	if code := fmt.Sprint(result.Code); kitutil.PublicErrorText(code) != code || containsNetworkErrorDetail(result.Code) {
+		result.Code = ErrorCodeBadResponseStatusCode
+	}
+	if result.Message == "" {
+		result.Message = string(e.errorType)
+	}
 	return result
 }
 
-func (e *NewAPIError) ToClaudeError() ClaudeError {
+// ToClaudeError masks the upstream addresses like ToOpenAIError.
+func (e *NewAPIError) ToClaudeError(upstreamURLs ...string) ClaudeError {
 	var result ClaudeError
 	switch e.errorType {
 	case ErrorTypeOpenAIError:
@@ -326,6 +374,9 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			result = ClaudeError{
 				Message: e.Error(),
 				Type:    fmt.Sprintf("%v", openAIError.Code),
+			}
+			if containsNetworkErrorDetail(openAIError.Code) {
+				result.Type = string(ErrorTypeUpstreamError)
 			}
 		}
 	case ErrorTypeClaudeError:
@@ -338,7 +389,16 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			Type:    string(e.errorType),
 		}
 	}
-	result.Message = e.clientMessage(result.Message)
+	if result.Message == "" {
+		result.Message = e.Error()
+	}
+	result.Message = e.publicMessage(result.Message, upstreamURLs)
+	if kitutil.PublicErrorText(result.Type) != result.Type {
+		result.Type = string(ErrorTypeUpstreamError)
+	}
+	if result.Message == "" {
+		result.Message = string(e.errorType)
+	}
 	return result
 }
 

@@ -121,14 +121,19 @@ func TestRecordConsumeLogWritesTokenUsedIntoQuotaData(t *testing.T) {
 	const userId = 9001
 
 	// A Claude text request: the cache-aware total the settlement path passes.
+	other := NewLogOther()
+	other.SetPublic("cache_tokens", 140000)
+	other.SetPublic("cache_write_tokens", 1521)
 	RecordConsumeLog(ctx, userId, RecordConsumeLogParams{
-		ChannelId:        1,
-		PromptTokens:     2,
-		CompletionTokens: 1182,
-		TokenUsed:        72705,
-		ModelName:        "claude-sonnet-4-5",
-		Quota:            100,
-		Group:            "default",
+		ChannelId:               1,
+		PromptTokens:            2,
+		CompletionTokens:        1182,
+		TokenUsed:               72705,
+		OriginalCacheReadTokens: 70000,
+		ModelName:               "claude-sonnet-4-5",
+		Quota:                   100,
+		Group:                   "default",
+		Other:                   other,
 	})
 	// A task-style caller: no cache concept, TokenUsed left at zero.
 	RecordConsumeLog(ctx, userId, RecordConsumeLogParams{
@@ -148,10 +153,16 @@ func TestRecordConsumeLogWritesTokenUsedIntoQuotaData(t *testing.T) {
 
 	// Same hourly bucket, so the two rows must each carry their own figure.
 	byModel := map[string]int{}
+	cacheReadByModel := map[string]int64{}
+	cacheWriteByModel := map[string]int64{}
 	for _, row := range rows {
 		byModel[row.ModelName] += row.TokenUsed
+		cacheReadByModel[row.ModelName] += row.CacheReadTokens
+		cacheWriteByModel[row.ModelName] += row.CacheCreationTokens
 	}
 	assert.Equal(t, 72705, byModel["claude-sonnet-4-5"], "cache read and write must be counted")
+	assert.Equal(t, int64(70000), cacheReadByModel["claude-sonnet-4-5"], "usage charts use the actual reads")
+	assert.Equal(t, int64(1521), cacheWriteByModel["claude-sonnet-4-5"])
 	assert.Equal(t, 320+128, byModel["video-model"], "callers without cache must keep the old total")
 }
 

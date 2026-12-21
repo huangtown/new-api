@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useMemo } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -55,21 +56,23 @@ const billingErrorMaskSchema = z.object({
 
 type BillingErrorMaskValues = z.infer<typeof billingErrorMaskSchema>
 
-export type BillingErrorMaskConfig = BillingErrorMaskValues
-
-export const DEFAULT_BILLING_ERROR_MASK_CONFIG: BillingErrorMaskConfig = {
+const DEFAULT_BILLING_ERROR_MASK_CONFIG: BillingErrorMaskValues = {
   enabled: false,
   keywords: [],
   status_code: 524,
   message: '',
 }
 
-export function parseBillingErrorMaskConfig(raw: {
+type BillingErrorMaskOptions = {
   enabled: boolean
   keywords: string
   statusCode: string
   message: string
-}): BillingErrorMaskConfig {
+}
+
+function parseBillingErrorMaskConfig(
+  raw: BillingErrorMaskOptions
+): BillingErrorMaskValues {
   const n = Number(raw.statusCode)
   return {
     enabled: Boolean(raw.enabled),
@@ -85,7 +88,7 @@ export function parseBillingErrorMaskConfig(raw: {
 }
 
 type BillingErrorMaskSectionProps = {
-  defaultValues: BillingErrorMaskConfig
+  options: BillingErrorMaskOptions
 }
 
 function KeywordsInput({
@@ -141,9 +144,13 @@ function KeywordsInput({
   )
 }
 
-export function BillingErrorMaskSection({ defaultValues }: BillingErrorMaskSectionProps) {
+export function BillingErrorMaskSection(props: BillingErrorMaskSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const defaultValues = useMemo(
+    () => parseBillingErrorMaskConfig(props.options),
+    [props.options]
+  )
 
   const form = useForm<BillingErrorMaskValues>({
     resolver: zodResolver(billingErrorMaskSchema),

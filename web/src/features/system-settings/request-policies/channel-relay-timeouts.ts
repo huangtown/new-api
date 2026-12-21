@@ -21,6 +21,19 @@ export type ChannelRelayTimeoutEntry = {
   timeoutSeconds: number
 }
 
+export type ChannelRelayTimeoutDraft = ChannelRelayTimeoutEntry & {
+  rowKey: string
+}
+
+export function parseChannelRelayTimeoutDrafts(
+  value: string
+): ChannelRelayTimeoutDraft[] {
+  return parseChannelRelayTimeouts(value).map((entry, index) => ({
+    ...entry,
+    rowKey: `saved-${entry.channelId}-${index}`,
+  }))
+}
+
 export function parseChannelRelayTimeouts(
   value: string
 ): ChannelRelayTimeoutEntry[] {

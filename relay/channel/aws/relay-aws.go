@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
 	"github.com/pkg/errors"
 
@@ -190,13 +191,18 @@ func buildAwsRequestBody(c *gin.Context, info *relaycommon.RelayInfo, awsClaudeR
 		if err != nil {
 			return nil, errors.Wrap(err, "get request body bytes fail")
 		}
-		var data map[string]any
-		if err := common.Unmarshal(body, &data); err != nil {
-			return nil, errors.Wrap(err, "pass-through unmarshal request body fail")
+		// Only model and stream are removed: the rest keeps the client's bytes
+		// and key order. The Doc reads body in place and never changes it.
+		if !ojson.ValidBytes(body) || !ojson.GetBytesNoCopy(body, "@this").IsObject() {
+			return nil, errors.New("pass-through unmarshal request body fail: request body must be a JSON object")
 		}
-		delete(data, "model")
-		delete(data, "stream")
-		return common.Marshal(data)
+		data := ojson.NewDoc(body)
+		for _, key := range []string{"model", "stream"} {
+			if err := relaycommon.DeleteJSONMember(data, key); err != nil {
+				return nil, errors.Wrap(err, "pass-through unmarshal request body fail")
+			}
+		}
+		return data.Bytes(), nil
 	}
 	return common.Marshal(awsClaudeReq)
 }
@@ -273,14 +279,13 @@ func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (
 	stream := awsResp.GetStream()
 	defer stream.Close()
 
-	claudeInfo := &claude.ClaudeResponseInfo{
-		ResponseId:   helper.GetResponseID(c),
-		Created:      common.GetTimestamp(),
-		Model:        info.UpstreamModelName,
-		ResponseText: strings.Builder{},
-		Usage:        &dto.Usage{},
-	}
-
+	// Bedrock uses the SDK event reader instead of StreamScannerHandler.
+	// Keep the same per-attempt status for policy, logs and rate limiting.
+	info.StreamStatus = relaycommon.NewStreamStatus()
+	info.StreamStatus.RequireTerminal()
+	helper.SetEventStreamHeaders(c)
+	output := claude.NewStream(c, info)
+	var streamErr *types.NewAPIError
 	events := stream.Events()
 streamLoop:
 	for {
@@ -298,42 +303,43 @@ streamLoop:
 			switch v := event.(type) {
 			case *bedrockruntimeTypes.ResponseStreamMemberChunk:
 				info.SetFirstResponseTime()
-				respErr := claude.HandleStreamResponseData(c, info, claudeInfo, string(v.Value.Bytes))
-				if respErr != nil {
-					return respErr, nil
-				}
+				streamErr = output.HandleData(c, info, string(v.Value.Bytes))
 			case *bedrockruntimeTypes.UnknownUnionMember:
 				fmt.Println(common.LogText("unknown tag: %v", v.Tag))
-				return types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest), nil
+				streamErr = types.NewError(errors.New("unknown response type"), types.ErrorCodeInvalidRequest)
 			default:
 				fmt.Println(common.LogText("union is nil or unknown type"))
-				return types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest), nil
+				streamErr = types.NewError(errors.New("nil or unknown response type"), types.ErrorCodeInvalidRequest)
+			}
+			if streamErr != nil {
+				break streamLoop
 			}
 		}
 	}
 
-	_ = stream.Close()
-
-	// Events() closes on both normal completion and transport failure. The
-	// only way to tell them apart is stream.Err(); without this check a
-	// Bedrock-side abort mid-stream looks like a clean finish.
-	if streamErr := stream.Err(); streamErr != nil {
-		return types.NewOpenAIError(errors.Wrap(streamErr, "InvokeModelWithResponseStream"), types.ErrorCodeAwsInvokeError, getAwsErrorStatusCode(streamErr)), nil
-	}
-
-	// A client that hangs up mid-stream also leaves the Claude stream without
-	// message_delta, but that is not an upstream failure: the truncation guard
-	// exists to stop billing a Bedrock-side abort as a success. Attributing a
-	// client disconnect to the channel would fail an otherwise healthy request
-	// and is what the request context records here.
-	if requestContext.Err() == nil {
-		if truncErr := claude.CheckClaudeStreamTruncated(info, claudeInfo); truncErr != nil {
+	switch {
+	case requestContext.Err() != nil:
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonClientGone, requestContext.Err())
+	case streamErr != nil:
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, streamErr)
+	case ctx.Err() != nil:
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonTimeout, ctx.Err())
+		streamErr = newAwsInvokeError(requestContext, ctx.Err(), "InvokeModelWithResponseStream")
+	case stream.Err() != nil:
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonScannerErr, stream.Err())
+		streamErr = newAwsInvokeError(requestContext, stream.Err(), "InvokeModelWithResponseStream")
+	default:
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonEOF, nil)
+		if truncErr := claude.CheckClaudeStreamTruncated(info, output.ClaudeResponseInfo); truncErr != nil {
+			info.StreamStatus.MarkFailed(string(truncErr.GetErrorCode()), string(truncErr.GetErrorType()), truncErr.StatusCode)
 			return truncErr, nil
 		}
 	}
-
-	claude.HandleStreamFinalResponse(c, info, claudeInfo)
-	return nil, claudeInfo.Usage
+	if streamErr != nil {
+		info.StreamStatus.MarkFailed(string(streamErr.GetErrorCode()), string(streamErr.GetErrorType()), streamErr.StatusCode)
+	}
+	usage, streamErr := output.Finish(c, info, streamErr)
+	return streamErr, usage
 }
 
 // Nova模型处理函数

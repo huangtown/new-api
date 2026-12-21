@@ -24,7 +24,13 @@ var channelsIDM map[int]*Channel                     // all channels include dis
 var channel2advancedCustomConfig map[int]*kitdto.AdvancedCustomConfig
 var channelSyncLock sync.RWMutex
 
+// channelCacheReloadLock runs one channel cache reload at a time, so a reload
+// that read the database earlier never publishes over a later one.
+var channelCacheReloadLock sync.Mutex
+
 func InitChannelCache() {
+	channelCacheReloadLock.Lock()
+	defer channelCacheReloadLock.Unlock()
 	if !common.MemoryCacheEnabled {
 		InvalidatePricingCache()
 		rebuildTaskAliasView()
@@ -183,12 +189,10 @@ func GetRandomSatisfiedChannelExcluding(
 	targetPriority := int64(sortedUniquePriorities[retry])
 
 	// get the priority for the given retry number
-	var sumWeight = 0
 	var targetChannels []*Channel
 	for _, channelId := range channels {
 		if channel, ok := channelsIDM[channelId]; ok {
 			if channel.GetPriority() == targetPriority && !isChannelExcluded(channelId, excludedChannelIDs) {
-				sumWeight += channel.GetWeight()
 				targetChannels = append(targetChannels, channel)
 			}
 		} else {
@@ -203,6 +207,19 @@ func GetRandomSatisfiedChannelExcluding(
 		return nil, errors.New(fmt.Sprintf("no channel found, group: %s, model: %s, priority: %d", group, model, targetPriority))
 	}
 
+	return PickWeightedChannel(targetChannels)
+}
+
+// PickWeightedChannel selects among channels at the same priority. A set
+// with only zero weights is distributed uniformly.
+func PickWeightedChannel(targetChannels []*Channel) (*Channel, error) {
+	if len(targetChannels) == 0 {
+		return nil, errors.New("no channel found")
+	}
+	sumWeight := 0
+	for _, channel := range targetChannels {
+		sumWeight += channel.GetWeight()
+	}
 	// smoothing factor and adjustment
 	smoothingFactor := 1
 	smoothingAdjustment := 0

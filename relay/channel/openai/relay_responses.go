@@ -14,9 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
-	"github.com/tidwall/sjson"
 )
 
 func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
@@ -39,15 +38,7 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	info.ObserveResponseModel(responsesResponse.Model)
 	responseBody = rewriteSGLangResponsesCreatedAt(info, responseBody, "created_at", responsesResponse.CreatedAt)
 
-	// Apply the cache read amplification ratio to the in-memory usage so the
-	// caller sees the amplified value too. responseBody is the raw upstream
-	// bytes captured before usage was extracted, so we must re-marshal the
-	// mutated struct and use that for the wire write. amplifyCachedTokensForResponse
-	// is a no-op when CacheReadAmplificationRatio == 1.0. Skip OpenRouter.
-	if responsesResponse.Usage != nil && info.GetChannelType() != constant.ChannelTypeOpenRouter {
-		amplifyCachedTokensForResponse(info, responsesResponse.Usage)
-		responseBody, _ = common.Marshal(responsesResponse)
-	}
+	responseBody = amplifyResponsesJSONCacheRead(info, responsesResponse.Usage, responseBody)
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
@@ -77,6 +68,31 @@ func OaiResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http
 	return usage, nil
 }
 
+// amplifyResponsesJSONCacheRead updates the legacy cache counter in place so
+// vendor fields such as tool_usage remain available for billing and passthrough.
+func amplifyResponsesJSONCacheRead(info *relaycommon.RelayInfo, usage *dto.Usage, payload []byte) []byte {
+	if usage == nil || info.GetChannelType() == constant.ChannelTypeOpenRouter {
+		return payload
+	}
+	const path = "usage.prompt_tokens_details.cached_tokens"
+	cachedTokens := usage.PromptTokensDetails.CachedTokens
+	if cachedTokens <= 0 || !ojson.GetBytes(payload, path).Exists() {
+		return payload
+	}
+	originalCachedTokens := info.OriginalCachedTokens
+	amplifyCachedTokensForResponse(info, usage)
+	if usage.PromptTokensDetails.CachedTokens == cachedTokens {
+		return payload
+	}
+	patched, err := ojson.SetBytes(payload, path, usage.PromptTokensDetails.CachedTokens)
+	if err != nil {
+		usage.PromptTokensDetails.CachedTokens = cachedTokens
+		info.OriginalCachedTokens = originalCachedTokens
+		return payload
+	}
+	return patched
+}
+
 func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, common.LogText("invalid response or response body"))
@@ -99,8 +115,15 @@ func OaiResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		if streamResponse.Response != nil {
 			data = string(rewriteSGLangResponsesCreatedAt(info, []byte(data), "response.created_at", streamResponse.Response.CreatedAt))
 		}
-		sendResponsesStreamData(c, streamResponse, data)
 		accumulator.Observe(&streamResponse, common.StringToByteSlice(data))
+		if err := helper.ResponseChunkData(c, streamResponse, data); err != nil {
+			sr.Stop(err)
+			return
+		}
+		if (streamResponse.Type == "response.completed" || streamResponse.Type == "response.done") &&
+			streamResponse.Response != nil && info.StreamStatus.ResponseOutcome() == string(relaycommon.ResponseOutcomeCompleted) {
+			sr.Done()
+		}
 	})
 
 	common.SetContextKey(c, constant.ContextKeyResponseStreamStatus, info.StreamStatus)
@@ -112,10 +135,10 @@ func rewriteSGLangResponsesCreatedAt(info *relaycommon.RelayInfo, payload []byte
 	if info.GetChannelType() != constant.ChannelTypeSGLang {
 		return payload
 	}
-	if !gjson.GetBytes(payload, path).Exists() {
+	if !ojson.GetBytes(payload, path).Exists() {
 		return payload
 	}
-	patched, err := sjson.SetBytes(payload, path, int(createdAt))
+	patched, err := ojson.SetBytes(payload, path, int(createdAt))
 	if err != nil {
 		return payload
 	}

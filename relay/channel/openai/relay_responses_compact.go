@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -30,15 +29,7 @@ func OaiResponsesCompactionHandler(c *gin.Context, info *relaycommon.RelayInfo, 
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	// Apply the cache read amplification ratio so the caller sees the
-	// amplified value too. The response body is the raw upstream bytes
-	// captured before usage was extracted, so re-marshal after mutation.
-	// Skip OpenRouter — see amplifyCachedTokensForResponse docs.
-	if compactResp.Usage != nil && info.GetChannelType() != constant.ChannelTypeOpenRouter {
-		amplifyCachedTokensForResponse(info, compactResp.Usage)
-		responseBody, _ = common.Marshal(compactResp)
-	}
-
+	responseBody = amplifyResponsesJSONCacheRead(info, compactResp.Usage, responseBody)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	usage := dto.Usage{}
@@ -49,6 +40,7 @@ func OaiResponsesCompactionHandler(c *gin.Context, info *relaycommon.RelayInfo, 
 		if compactResp.Usage.InputTokensDetails != nil {
 			usage.PromptTokensDetails.CachedTokens = compactResp.Usage.InputTokensDetails.CachedTokens
 			usage.PromptTokensDetails.CacheWriteTokens = compactResp.Usage.InputTokensDetails.CacheWriteTokens
+			usage.PromptTokensDetails.CacheWriteTokensDetails = compactResp.Usage.InputTokensDetails.CacheWriteTokensDetails
 		}
 	}
 

@@ -2,11 +2,13 @@ package controller
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -156,6 +158,144 @@ func TestChannelStatusValidation(t *testing.T) {
 	assert.True(t, isManageableChannelStatus(common.ChannelStatusManuallyDisabled))
 	assert.False(t, isManageableChannelStatus(common.ChannelStatusAutoDisabled))
 	assert.False(t, isManageableChannelStatus(0))
+}
+
+func TestGlobalChannelPriorityRespectsVisibleGroups(t *testing.T) {
+	setupTaskPluginBindChannelTest(t)
+	gin.SetMode(gin.TestMode)
+
+	channels := []model.Channel{
+		{Name: "visible A", Group: "default", Priority: common.GetPointer(int64(3))},
+		{Name: "visible B", Group: "default", Priority: common.GetPointer(int64(2))},
+		{Name: "hidden C", Group: "other", Priority: common.GetPointer(int64(2))},
+	}
+	require.NoError(t, model.DB.Create(&channels).Error)
+	before, err := model.GetChannelPriorityOrder()
+	require.NoError(t, err)
+	move, err := common.Marshal(model.ChannelPriorityMove{
+		Revision: before.Revision,
+		ID:       channels[0].Id,
+		TargetID: channels[1].Id,
+		Position: "after",
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name          string
+		visibleGroups *string
+		wantStatus    int
+	}{
+		{name: "restricted", visibleGroups: common.GetPointer(`["default"]`), wantStatus: http.StatusForbidden},
+		{name: "malformed restriction", visibleGroups: common.GetPointer(`invalid`), wantStatus: http.StatusForbidden},
+		{name: "unrestricted", wantStatus: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			user := model.User{
+				Username:      "priority-" + tc.name,
+				AffCode:       "priority-" + tc.name,
+				Role:          common.RoleAdminUser,
+				Status:        common.UserStatusEnabled,
+				VisibleGroups: tc.visibleGroups,
+			}
+			require.NoError(t, model.DB.Create(&user).Error)
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Set("id", user.Id)
+			c.Set("role", user.Role)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/channel/priority/order", nil)
+			GetChannelPriorityOrder(c)
+			assert.Equal(t, tc.wantStatus, recorder.Code)
+			if tc.wantStatus == http.StatusOK {
+				var response struct {
+					Success bool                       `json:"success"`
+					Data    model.ChannelPriorityOrder `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+				assert.True(t, response.Success)
+				assert.Equal(t, before.Items, response.Data.Items)
+				return
+			}
+
+			recorder = httptest.NewRecorder()
+			c, _ = gin.CreateTestContext(recorder)
+			c.Set("id", user.Id)
+			c.Set("role", user.Role)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/channel/priority/reorder", bytes.NewReader(move))
+			ReorderChannelPriority(c)
+			assert.Equal(t, http.StatusForbidden, recorder.Code)
+		})
+	}
+	after, err := model.GetChannelPriorityOrder()
+	require.NoError(t, err)
+	assert.Equal(t, before.Items, after.Items)
+}
+
+func TestChannelOperationsRespectVisibleGroups(t *testing.T) {
+	setupTaskPluginBindChannelTest(t)
+	gin.SetMode(gin.TestMode)
+	require.NoError(t, model.DB.AutoMigrate(&model.AuthFlow{}))
+	viewer := model.User{
+		Username:      "scoped-channel-admin",
+		Role:          common.RoleAdminUser,
+		Status:        common.UserStatusEnabled,
+		VisibleGroups: common.GetPointer(`["default"]`),
+	}
+	require.NoError(t, model.DB.Create(&viewer).Error)
+	channels := []model.Channel{
+		{Name: "visible", Group: "default", Key: "visible-fixture-key"},
+		{Name: "hidden", Group: "other", Key: "hidden-fixture-key", ChannelInfo: model.ChannelInfo{IsMultiKey: true, MultiKeySize: 1}},
+	}
+	require.NoError(t, model.DB.Create(&channels).Error)
+	const sessionID = "channel-group-fixture-session"
+	const plugin = "channel-group-fixture-plugin"
+	flow, _, err := model.CreateAuthFlow(model.AuthFlowCreate{
+		Purpose:   model.AuthFlowPurposePluginLogin,
+		Provider:  plugin,
+		UserId:    viewer.Id,
+		SessionId: sessionID,
+		Payload:   fmt.Sprintf(`{"channel_id":%d}`, channels[1].Id),
+		ExpiresAt: time.Now().Add(time.Minute),
+	})
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name, method, body string
+		handler            gin.HandlerFunc
+		channelID          int
+		wantStatus         int
+	}{
+		{name: "read visible credential summary", method: http.MethodGet, handler: GetPluginCredentials, channelID: channels[0].Id, wantStatus: http.StatusOK},
+		{name: "read hidden credential summary", method: http.MethodGet, handler: GetPluginCredentials, channelID: channels[1].Id, wantStatus: http.StatusForbidden},
+		{name: "hidden key status", method: http.MethodPost, handler: ManageMultiKeys, body: fmt.Sprintf(`{"channel_id":%d,"action":"get_key_status"}`, channels[1].Id), wantStatus: http.StatusForbidden},
+		{name: "start hidden credential login", method: http.MethodPost, handler: StartPluginLogin, channelID: channels[1].Id, body: `{}`, wantStatus: http.StatusForbidden},
+		{name: "continue hidden credential login", method: http.MethodPost, handler: ContinuePluginLogin, channelID: channels[1].Id, body: fmt.Sprintf(`{"flow":%q,"input":{"poll":true}}`, flow), wantStatus: http.StatusForbidden},
+		{name: "callback for hidden credential", method: http.MethodPost, handler: CompletePluginLoginCallback, body: fmt.Sprintf(`{"plugin":%q,"params":{"state":%q}}`, plugin, flow), wantStatus: http.StatusForbidden},
+		{name: "hidden balance", method: http.MethodGet, handler: UpdateChannelBalance, channelID: channels[1].Id, wantStatus: http.StatusForbidden},
+		{name: "global balance update", method: http.MethodGet, handler: UpdateAllChannelsBalance, wantStatus: http.StatusForbidden},
+		{name: "global balance progress", method: http.MethodGet, handler: GetChannelBalanceTask, wantStatus: http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Set("id", viewer.Id)
+			c.Set("role", viewer.Role)
+			c.Set("session_id", sessionID)
+			c.Set("auth_version", int64(1))
+			c.Set("session_version", int64(1))
+			c.Request = httptest.NewRequest(tc.method, "/api/channel", strings.NewReader(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(tc.channelID)}}
+			tc.handler(c)
+
+			assert.Equal(t, tc.wantStatus, recorder.Code, recorder.Body.String())
+			var response struct {
+				Success bool `json:"success"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.Equal(t, tc.wantStatus == http.StatusOK, response.Success)
+		})
+	}
 }
 
 // TestChannelFieldsAreClassified guards the fail-closed sensitivity check: every

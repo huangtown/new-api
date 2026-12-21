@@ -27,8 +27,9 @@ func TestThinkingSignatureErrorResponseAndLog(t *testing.T) {
 
 	upstream.Message = "api.example.com: " + message
 	mixed := WithOpenAIError(upstream, 400)
-	assert.Equal(t, "***.***.com: "+message+note, mixed.ToOpenAIError().Message)
-	assert.Equal(t, "status_code=400, ***.***.com: "+message+note, mixed.MaskSensitiveErrorWithStatusCode())
+	upstreamURL := "https://api.example.com"
+	assert.Equal(t, "***.***.com: "+message+note, mixed.ToOpenAIError(upstreamURL).Message)
+	assert.Equal(t, "status_code=400, ***.***.com: "+message+note, mixed.MaskSensitiveErrorWithStatusCode(upstreamURL))
 	upstream.Message = "Invalid `signature` in `tool_use` block"
 	assert.Equal(t, upstream.Message, WithOpenAIError(upstream, 400).ToClaudeError().Message)
 

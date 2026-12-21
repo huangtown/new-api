@@ -18,16 +18,20 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Add01Icon, Delete02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { nanoid } from 'nanoid'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 
-import type { ChannelRelayTimeoutEntry } from './channel-relay-timeouts'
+import type {
+  ChannelRelayTimeoutDraft,
+  ChannelRelayTimeoutEntry,
+} from './channel-relay-timeouts'
 
 type ChannelRelayTimeoutsEditorProps = {
-  value: ChannelRelayTimeoutEntry[]
-  onChange: (value: ChannelRelayTimeoutEntry[]) => void
+  value: ChannelRelayTimeoutDraft[]
+  onChange: (value: ChannelRelayTimeoutDraft[]) => void
   // Disables editing without discarding the stored rows, so turning the
   // feature switch off does not wipe the configuration.
   disabled?: boolean
@@ -73,7 +77,7 @@ export function ChannelRelayTimeoutsEditor(
         <div className='divide-y divide-border'>
           {props.value.map((entry, index) => (
             <div
-              key={index}
+              key={entry.rowKey}
               className='grid gap-3 px-3 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2.25rem] sm:items-center'
             >
               <label className='grid gap-1.5'>
@@ -155,7 +159,7 @@ export function ChannelRelayTimeoutsEditor(
           onClick={() =>
             props.onChange([
               ...props.value,
-              { channelId: 0, timeoutSeconds: 600 },
+              { rowKey: nanoid(), channelId: 0, timeoutSeconds: 600 },
             ])
           }
         >

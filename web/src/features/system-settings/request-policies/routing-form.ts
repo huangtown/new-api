@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { parseHttpStatusCodeRules } from '@/lib/http-status-code-rules'
 
 import {
-  parseChannelRelayTimeouts,
+  parseChannelRelayTimeoutDrafts,
   serializeChannelRelayTimeouts,
 } from './channel-relay-timeouts'
 
@@ -14,6 +14,7 @@ export function createRoutingPolicySchema(t: TFunction) {
   const channelTimeoutEntries = z
     .array(
       z.object({
+        rowKey: z.string(),
         channelId: z.number(),
         timeoutSeconds: z.number(),
       })
@@ -115,17 +116,17 @@ export function routingPolicyFormValues(
     // the maps below are inert when empty, so defaulting to on preserves the
     // behaviour that existed before the switches shipped.
     ChannelRelayTimeoutEnabled: options.ChannelRelayTimeoutEnabled !== 'false',
-    ChannelRelayTimeouts: parseChannelRelayTimeouts(
+    ChannelRelayTimeouts: parseChannelRelayTimeoutDrafts(
       options.ChannelRelayTimeouts
     ),
     ChannelFirstTokenTimeoutEnabled:
       options.ChannelFirstTokenTimeoutEnabled !== 'false',
-    ChannelFirstTokenTimeouts: parseChannelRelayTimeouts(
+    ChannelFirstTokenTimeouts: parseChannelRelayTimeoutDrafts(
       options.ChannelFirstTokenTimeouts
     ),
     ChannelResponseHeaderTimeoutEnabled:
       options.ChannelResponseHeaderTimeoutEnabled !== 'false',
-    ChannelResponseHeaderTimeouts: parseChannelRelayTimeouts(
+    ChannelResponseHeaderTimeouts: parseChannelRelayTimeoutDrafts(
       options.ChannelResponseHeaderTimeouts
     ),
     AutomaticRetryStatusCodes: options.AutomaticRetryStatusCodes,

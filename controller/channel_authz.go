@@ -1,6 +1,52 @@
 package controller
 
-import "github.com/QuantumNous/new-api/model"
+import (
+	"net/http"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+)
+
+// channelViewer loads the caller's current channel group restrictions.
+// For a root user the nil viewer represents unrestricted access.
+func channelViewer(c *gin.Context) (*model.User, bool) {
+	if c.GetInt("role") >= common.RoleRootUser {
+		return nil, true
+	}
+	user, err := model.GetUserById(c.GetInt("id"), false)
+	if err != nil {
+		common.ApiError(c, err)
+		return nil, false
+	}
+	return user, true
+}
+
+func requireVisibleChannel(c *gin.Context, channel *model.Channel) bool {
+	viewer, ok := channelViewer(c)
+	if !ok {
+		return false
+	}
+	if viewer != nil && !viewer.CanViewGroup(channel.Group) {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return false
+	}
+	return true
+}
+
+// requireGlobalChannelAccess is for operations that use the full channel
+// inventory, including bulk balance updates and shared priority ordering.
+func requireGlobalChannelAccess(c *gin.Context) bool {
+	viewer, ok := channelViewer(c)
+	if !ok {
+		return false
+	}
+	if viewer != nil && len(viewer.GetVisibleGroups()) != 0 {
+		common.ApiErrorStatus(c, http.StatusForbidden, common.NewMessage("Unauthorized, insufficient privileges"))
+		return false
+	}
+	return true
+}
 
 func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, requestData map[string]any) bool {
 	if _, ok := requestData["type"]; ok && channel.Type != origin.Type {
@@ -95,6 +141,7 @@ var channelReadOnlyFields = map[string]struct{}{
 	"balance":              {},
 	"balance_updated_time": {},
 	"used_quota":           {},
+	"balance_detail":       {},
 }
 
 func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]any) {
@@ -115,6 +162,9 @@ func clearChannelReadOnlyFields(channel *PatchChannel, requestData map[string]an
 	}
 	if _, ok := requestData["used_quota"]; ok {
 		channel.UsedQuota = 0
+	}
+	if _, ok := requestData["balance_detail"]; ok {
+		channel.BalanceDetail = nil
 	}
 }
 
