@@ -189,7 +189,9 @@ func TestAccessTokenCatalogCoversEveryPermission(t *testing.T) {
 		for _, resource := range group.Resources {
 			resources[resource.Resource]++
 			for _, action := range resource.Actions {
-				scopes[resource.Resource+":"+action.Action] = true
+				scope := resource.Resource + ":" + action.Action
+				assert.False(t, scopes[scope], "duplicate grantable scope %s", scope)
+				scopes[scope] = true
 			}
 		}
 	}
@@ -199,6 +201,35 @@ func TestAccessTokenCatalogCoversEveryPermission(t *testing.T) {
 	for resource, count := range resources {
 		assert.Equal(t, 1, count, "resource %s appears in more than one catalog entry", resource)
 	}
+	dictionary := service.AccessTokenScopeDictionary()
+	assert.Len(t, dictionary, len(resources))
+	for _, resource := range dictionary {
+		assert.Equal(t, 1, resources[resource.Resource])
+		delete(resources, resource.Resource)
+	}
+}
+
+func TestAccessTokenCatalogRespectsExplicitPermissionDenials(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	require.NoError(t, model.DB.AutoMigrate(&model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, authz.Init(model.DB))
+	const userID = 9001
+	const role = common.RoleAdminUser
+	require.NoError(t, authz.SetUserPermissions(userID, authz.PermissionsMap{
+		authz.ResourceUser: {authz.ActionUserRead: false},
+		authz.ResourceLog:  {authz.ActionLogReadAll: false},
+	}))
+
+	for _, scope := range []string{"user:read", "log:read_all"} {
+		_, err := service.NormalizeAccessTokenScopes(userID, role, []string{scope})
+		assert.ErrorIs(t, err, service.ErrAccessTokenScopeForbidden)
+	}
+	scopes, err := service.NormalizeAccessTokenScopes(userID, role, []string{"user:write", "log:read"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"log:read", "user:write"}, scopes)
 }
 
 func TestAccessTokenVerificationScopesAreAllListed(t *testing.T) {

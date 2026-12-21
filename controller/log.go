@@ -103,8 +103,13 @@ func GetUserLogs(c *gin.Context) {
 	return
 }
 
-// ExportAllLogs streams every user's logs matching the search.
+// ExportAllLogs follows GetAllLogs: the route permission allows the request,
+// while LogReadAll determines whether the caller can see other users' logs.
 func ExportAllLogs(c *gin.Context) {
+	if !authz.Can(c.GetInt("id"), c.GetInt("role"), authz.LogReadAll) {
+		ExportUserLogs(c)
+		return
+	}
 	exportLogs(c, true)
 }
 

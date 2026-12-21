@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/alicebob/miniredis/v2"
@@ -35,8 +37,13 @@ func callLogHandler(t *testing.T, handler gin.HandlerFunc, userId int, role int,
 	ctx.Set("id", userId)
 	ctx.Set("role", role)
 	handler(ctx)
+	return decodeLogLines(t, recorder.Body.String())
+}
+
+func decodeLogLines(t *testing.T, body string) []map[string]any {
+	t.Helper()
 	var lines []map[string]any
-	for line := range strings.SplitSeq(strings.TrimSpace(recorder.Body.String()), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(body), "\n") {
 		var value map[string]any
 		require.NoError(t, common.UnmarshalJsonStr(line, &value))
 		lines = append(lines, value)
@@ -109,7 +116,8 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				mainType = common.DatabaseTypeSQLite
 			}
 			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
-			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
+			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}, &model.CasbinRule{}, &model.AuthzRole{}))
+			require.NoError(t, authz.Init(mainDB))
 			if tc.kind == "sqlite" {
 				previousPath := common.SQLitePath
 				t.Cleanup(func() { common.SQLitePath = previousPath })
@@ -160,6 +168,41 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestGlobalLogExportRespectsPATOwnersPermissions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	admin, _ := setupAccessTokenAudit(t)
+	now := time.Now().Unix()
+	require.NoError(t, model.LOG_DB.Create(&[]model.Log{
+		{UserId: admin.Id, Username: admin.Username, CreatedAt: now, Type: model.LogTypeConsume, RequestId: "own", Other: `{"admin_info":{"use_channel":["9"]}}`},
+		{UserId: admin.Id + 1, Username: "other-user", CreatedAt: now, Type: model.LogTypeConsume, RequestId: "other"},
+	}).Error)
+	pat, _ := createScopedAccessToken(t, admin.Id, 0, "log:read")
+	engine := gin.New()
+	engine.GET("/api/log/export", middleware.AdminAuth(), ExportAllLogs)
+	const query = "/api/log/export?username=other-user"
+
+	require.True(t, authz.Can(admin.Id, admin.Role, authz.LogReadAll))
+	response := auditRequest(engine, http.MethodGet, query, pat)
+	require.Equal(t, http.StatusOK, response.Code)
+	lines := decodeLogLines(t, response.Body.String())
+	require.Len(t, lines, 2)
+	assert.Equal(t, []any{"other"}, exportedRequestIds(lines))
+
+	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{
+		authz.ResourceLog: {authz.ActionLogReadAll: false},
+	}))
+	t.Cleanup(func() { require.NoError(t, authz.ClearUserPermissions(admin.Id)) })
+	require.False(t, authz.Can(admin.Id, admin.Role, authz.LogReadAll))
+
+	response = auditRequest(engine, http.MethodGet, query, pat)
+	require.Equal(t, http.StatusOK, response.Code)
+	lines = decodeLogLines(t, response.Body.String())
+	require.Len(t, lines, 2)
+	assert.Equal(t, []any{"own"}, exportedRequestIds(lines))
+	assert.NotContains(t, lines[0]["other"], "admin_info")
+	assert.Equal(t, true, lines[1]["success"])
 }
 
 func verifyLogStatsUserScope(t *testing.T) {

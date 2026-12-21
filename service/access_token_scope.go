@@ -49,9 +49,8 @@ func accessTokenEdit(description string) authz.ActionDefinition {
 	return authz.ActionDefinition{Action: authz.ActionWrite, LabelKey: "Edit", DescriptionKey: description}
 }
 
-// accessTokenStaticResources covers dashboard routes that are not guarded by a
-// Casbin permission. Casbin resources come from authz.Catalog() at runtime and
-// must never be duplicated here.
+// accessTokenStaticResources covers dashboard routes with role-based access.
+// A matching Casbin action takes precedence in the combined scope catalog.
 var accessTokenStaticResources = []AccessTokenResource{
 	{Resource: "profile", LabelKey: "Profile", group: AccessTokenGroupPersonal, minRole: common.RoleCommonUser, Actions: []authz.ActionDefinition{
 		accessTokenView("View your profile, groups, and available models."),
@@ -124,24 +123,17 @@ func AccessTokenScopeOf(permission authz.Permission) string {
 // omitted.
 func AccessTokenCatalog(userID, role int) []AccessTokenCatalogGroup {
 	resources := map[string][]AccessTokenResource{}
-	for _, resource := range accessTokenStaticResources {
+	permissions := authz.AllPermissions()
+	for _, resource := range AccessTokenScopeDictionary() {
 		if role < resource.minRole {
 			continue
 		}
-		resource.Actions = slices.Clone(resource.Actions)
-		resources[resource.group] = append(resources[resource.group], resource)
-	}
-	if role >= common.RoleAdminUser {
-		for _, definition := range authz.Catalog() {
-			resource := AccessTokenResource{Resource: definition.Resource, LabelKey: definition.LabelKey}
-			for _, action := range definition.Actions {
-				if authz.Can(userID, role, authz.Permission{Resource: definition.Resource, Action: action.Action}) {
-					resource.Actions = append(resource.Actions, action)
-				}
-			}
-			if len(resource.Actions) > 0 {
-				resources[AccessTokenGroupAdmin] = append(resources[AccessTokenGroupAdmin], resource)
-			}
+		resource.Actions = slices.DeleteFunc(resource.Actions, func(action authz.ActionDefinition) bool {
+			permission := authz.Permission{Resource: resource.Resource, Action: action.Action}
+			return slices.Contains(permissions, permission) && !authz.Can(userID, role, permission)
+		})
+		if len(resource.Actions) > 0 {
+			resources[resource.group] = append(resources[resource.group], resource)
 		}
 	}
 	groups := make([]AccessTokenCatalogGroup, 0, 3)
@@ -164,7 +156,30 @@ func AccessTokenScopeDictionary() []AccessTokenResource {
 		resources = append(resources, resource)
 	}
 	for _, definition := range definitions {
-		resources = append(resources, AccessTokenResource{Resource: definition.Resource, LabelKey: definition.LabelKey, Actions: definition.Actions})
+		at := slices.IndexFunc(resources, func(resource AccessTokenResource) bool {
+			return resource.Resource == definition.Resource
+		})
+		if at == -1 {
+			resources = append(resources, AccessTokenResource{
+				Resource: definition.Resource,
+				LabelKey: definition.LabelKey,
+				Actions:  definition.Actions,
+				group:    AccessTokenGroupAdmin,
+				minRole:  common.RoleAdminUser,
+			})
+			continue
+		}
+		resource := &resources[at]
+		for _, action := range definition.Actions {
+			index := slices.IndexFunc(resource.Actions, func(existing authz.ActionDefinition) bool {
+				return existing.Action == action.Action
+			})
+			if index == -1 {
+				resource.Actions = append(resource.Actions, action)
+			} else {
+				resource.Actions[index] = action
+			}
+		}
 	}
 	return resources
 }

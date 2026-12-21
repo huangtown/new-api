@@ -549,10 +549,9 @@ func openTaskDialectDatabase(t *testing.T, models ...any) (*gorm.DB, common.Data
 	return db, dialect
 }
 
-func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
+func setupTaskBillingDatabase(t *testing.T, extraModels ...any) *gorm.DB {
 	t.Helper()
-	db, dialect := openTaskDialectDatabase(
-		t,
+	models := []any{
 		&model.User{},
 		&model.Channel{},
 		&model.Task{},
@@ -561,7 +560,8 @@ func setupTaskBillingDatabase(t *testing.T) *gorm.DB {
 		&model.SubscriptionPlan{},
 		&model.UserSubscription{},
 		&model.SubscriptionPreConsumeRecord{},
-	)
+	}
+	db, dialect := openTaskDialectDatabase(t, append(models, extraModels...)...)
 	oldDB, oldLogDB := model.DB, model.LOG_DB
 	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
 	oldRedis, oldMemory, oldBatch, oldConsume, oldExport := common.RedisEnabled, common.MemoryCacheEnabled, common.BatchUpdateEnabled, common.LogConsumeEnabled, common.DataExportEnabled
@@ -679,7 +679,7 @@ export function buildQueryRequest(){throw new Error("completed submissions must 
 // subscription accounting. Only selection of the second channel is
 // deterministic here.
 func TestStructuredTaskRetryDatabase(t *testing.T) {
-	db := setupTaskBillingDatabase(t)
+	db := setupTaskBillingDatabase(t, &model.Ability{})
 	previousRetries, previousDisable, previousLog := common.RetryTimes, common.AutomaticDisableChannelEnabled, constant.ErrorLogEnabled
 	common.RetryTimes, common.AutomaticDisableChannelEnabled, constant.ErrorLogEnabled = 1, false, false
 	t.Cleanup(func() {
@@ -722,13 +722,15 @@ export function parseTaskResult(){return {status:"SUCCESS"};}
 		status      int
 		billingPref string
 		want        string
+		locked      bool
 	}{
-		{"final HTTP failure", 1, 400, "wallet_only", `{"by":"retry-beta","upstream":{"status":400,"code":2101,"retryAfter":"2"},"message":"Invalid request"}`},
-		{"retry switches to non-structured plugin", 2, 400, "wallet_only", `{"by":"retry-plain","upstream":null,"message":"{\"error\":{\"code\":2101,\"message\":\"last-private\"}}"}`},
-		{"local failure", 1, 0, "wallet_only", `{"by":"retry-beta","upstream":null,"message":"Task request failed"}`},
-		{"retry succeeds", 1, 200, "wallet_only", ""},
-		{"subscription final failure refunds", 1, 503, "subscription_only", `{"by":"retry-beta","upstream":{"status":503,"retryAfter":"2"},"message":"Task request failed"}`},
-		{"subscription retry succeeds and settles idempotently", 1, 200, "subscription_only", ""},
+		{"final HTTP failure", 1, 400, "wallet_only", `{"by":"retry-beta","upstream":{"status":400,"code":2101,"retryAfter":"2"},"message":"Invalid request"}`, false},
+		{"retry switches to non-structured plugin", 2, 400, "wallet_only", `{"by":"retry-plain","upstream":null,"message":"{\"error\":{\"code\":2101,\"message\":\"last-private\"}}"}`, false},
+		{"local failure", 1, 0, "wallet_only", `{"by":"retry-beta","upstream":null,"message":"Task request failed"}`, false},
+		{"retry succeeds", 1, 200, "wallet_only", "", false},
+		{"subscription final failure refunds", 1, 503, "subscription_only", `{"by":"retry-beta","upstream":{"status":503,"retryAfter":"2"},"message":"Task request failed"}`, false},
+		{"subscription retry succeeds and settles idempotently", 1, 200, "subscription_only", "", false},
+		{"locked channel stops on first failure", 1, 401, "wallet_only", `{"by":"retry-alpha","upstream":{"status":401,"retryAfter":"9"},"message":"Authentication failed"}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.billingPref == "subscription_only" && tc.status != 200 && common.UsingMainDatabase(common.DatabaseTypeSQLite) {
@@ -798,12 +800,20 @@ export function parseTaskResult(){return {status:"SUCCESS"};}
 				_, _ = w.Write([]byte(`{"error":{"code":2101,"message":"last-private"}}`))
 			}))
 			defer server.Close()
-			channels := make([]model.Channel, len(candidates))
-			for j, candidate := range candidates {
-				channels[j] = model.Channel{Name: candidate.Plugin.Meta.Key, Type: constant.ChannelTypeTaskPlugin, Key: "test", BaseURL: &server.URL}
+			group := fmt.Sprintf("task-retry-%d", i)
+			var channels [2]model.Channel
+			for j, candidate := range []pluginruntime.RouteBinding{candidates[0], candidates[tc.secondIdx]} {
+				channels[j] = model.Channel{
+					Name: candidate.Plugin.Meta.Key, Type: constant.ChannelTypeTaskPlugin, Key: "test", BaseURL: &server.URL,
+					Status: common.ChannelStatusEnabled, Models: "document-model", Group: group, Priority: common.GetPointer(int64(2 - j)),
+				}
 				channels[j].SetSetting(kitdto.ChannelSettings{TaskPluginKey: candidate.Plugin.Meta.Key})
 				require.NoError(t, db.Create(&channels[j]).Error)
+				require.NoError(t, channels[j].AddAbilities(db))
 			}
+			common.MemoryCacheEnabled = true
+			model.InitChannelCache()
+			t.Cleanup(func() { common.MemoryCacheEnabled = false })
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
 			c.Request = httptest.NewRequest("POST", "/plugin/submit", strings.NewReader(`{"model":"document-model"}`))
@@ -814,13 +824,16 @@ export function parseTaskResult(){return {status:"SUCCESS"};}
 			c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Generation: gen, Plugin: candidates[0].Plugin, Route: candidates[0].Route, Candidates: candidates})
 			middleware.PrepareTaskPluginRoute()(c)
 			require.False(t, c.IsAborted(), rec.Body.String())
-			require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channels[0], "document-model"))
 			info := taskSubmissionRelayInfo(nil)
 			info.RequestId = fmt.Sprintf("retry-req-%d", i)
 			info.UserId, info.TokenId, info.TokenKey = user.Id, token.Id, token.Key
-			info.UserGroup, info.OriginModelName = "default", "document-model"
+			info.UserGroup, info.TokenGroup, info.OriginModelName = "default", group, "document-model"
 			info.UserSetting.BillingPreference = tc.billingPref
-			info.PublicTaskID, info.LockedChannel = model.GenerateTaskID(), &channels[0]
+			info.PublicTaskID, info.LockedChannel = model.GenerateTaskID(), nil
+			if tc.locked {
+				info.LockedChannel = &channels[0]
+				require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channels[0], "document-model"))
+			}
 			outcome, taskErr := executeTaskSubmissionWith(c, info, func(ctx *gin.Context, ri *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 				if ri.RetryIndex == 1 && tc.status == 0 {
 					return nil, service.TaskErrorWrapperLocal(errors.New("local failure"), "local", 500)
@@ -829,15 +842,20 @@ export function parseTaskResult(){return {status:"SUCCESS"};}
 				if err != nil && tc.secondIdx != 2 {
 					assert.NotContains(t, fmt.Sprint(err.Error, err.Message), "private")
 				}
-				ri.LockedChannel = &channels[tc.secondIdx]
 				return result, err
 			})
 			require.False(t, c.Writer.Written())
 			expectedCalls := int32(2)
-			if tc.status == 0 {
+			if tc.status == 0 || tc.locked {
 				expectedCalls = 1
 			}
 			require.Equal(t, expectedCalls, calls.Load(), "%+v", taskErr)
+			if tc.locked {
+				assert.Equal(t, []string{fmt.Sprint(channels[0].Id)}, c.GetStringSlice("use_channel"))
+				events := service.RequestPolicy(c).Events()
+				require.NotEmpty(t, events)
+				assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "pinned_channel", Source: "channel_constraint"}, events[len(events)-1].Decision)
+			}
 			var tasks int64
 			require.NoError(t, db.Model(&model.Task{}).Where("user_id = ?", user.Id).Count(&tasks).Error)
 			if tc.status == 200 {
