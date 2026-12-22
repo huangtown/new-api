@@ -7893,6 +7893,20 @@
     "Remove keyword {{kw}}": "Remove keyword {{kw}}",
     "Masked Status Code": "Masked Status Code",
     "HTTP status code returned to the caller when the mask fires (100–599).": "HTTP status code returned to the caller when the mask fires (100–599).",
-    "Save billing error mask settings": "Save billing error mask settings"
+    "Save billing error mask settings": "Save billing error mask settings",
+    "API Content Retention": "Lưu trữ nội dung API",
+    "Archives contain original request and response content, including any sensitive data sent in the body": "Tệp lưu trữ chứa nội dung gốc của yêu cầu và phản hồi, bao gồm cả dữ liệu nhạy cảm trong phần thân",
+    "Content retention settings saved": "Đã lưu cài đặt lưu trữ",
+    "Enable API content retention": "Bật lưu trữ nội dung API",
+    "Enter a valid user ID and at least one group": "Nhập ID người dùng hợp lệ và ít nhất một nhóm",
+    "Enter valid retention rules JSON": "Nhập quy tắc lưu trữ JSON hợp lệ",
+    "Failed to save content retention settings": "Không thể lưu cài đặt lưu trữ",
+    "Groups, comma separated, or *": "Các nhóm cách nhau bằng dấu phẩy, hoặc *",
+    "JSON editor": "Trình chỉnh sửa JSON",
+    "Maximum response size (MB)": "Kích thước phản hồi tối đa (MB)",
+    "No retention rules configured": "Chưa thiết lập quy tắc lưu trữ",
+    "Only matching API token requests are retained on the server": "Chỉ các yêu cầu dùng mã API khớp quy tắc mới được lưu trên máy chủ",
+    "Retention period (days)": "Thời gian lưu trữ (ngày)",
+    "Update rule": "Cập nhật quy tắc"
   }
 }

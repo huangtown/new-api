@@ -19,6 +19,22 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'API Content Retention',
+  'Enable API content retention',
+  'Only matching API token requests are retained on the server',
+  'Maximum response size (MB)',
+  'Retention period (days)',
+  'Visual editor',
+  'JSON editor',
+  'User ID',
+  'Groups, comma separated, or *',
+  'Add rule',
+  'Update rule',
+  'No retention rules configured',
+  'Enter a valid user ID and at least one group',
+  'Enter valid retention rules JSON',
+  'Content retention settings saved',
+  'Failed to save content retention settings',
   'Generic / Gemini',
   'GPT',
   'Cache reads',

@@ -7893,6 +7893,20 @@
     "Remove keyword {{kw}}": "Remove keyword {{kw}}",
     "Masked Status Code": "Masked Status Code",
     "HTTP status code returned to the caller when the mask fires (100–599).": "HTTP status code returned to the caller when the mask fires (100–599).",
-    "Save billing error mask settings": "Save billing error mask settings"
+    "Save billing error mask settings": "Save billing error mask settings",
+    "API Content Retention": "API コンテンツの保存",
+    "Archives contain original request and response content, including any sensitive data sent in the body": "アーカイブにはリクエストとレスポンスの原文が保存され、本文に含まれる機密情報も記録されます",
+    "Content retention settings saved": "保存設定を更新しました",
+    "Enable API content retention": "API コンテンツの保存を有効にする",
+    "Enter a valid user ID and at least one group": "有効なユーザー ID と 1 つ以上のグループを入力してください",
+    "Enter valid retention rules JSON": "有効な JSON 形式の保存ルールを入力してください",
+    "Failed to save content retention settings": "保存設定を更新できませんでした",
+    "Groups, comma separated, or *": "グループをカンマで区切るか * を入力",
+    "JSON editor": "JSON エディター",
+    "Maximum response size (MB)": "最大レスポンスサイズ（MB）",
+    "No retention rules configured": "保存ルールがありません",
+    "Only matching API token requests are retained on the server": "ルールに一致する API トークンのリクエストのみサーバーに保存されます",
+    "Retention period (days)": "保存期間（日）",
+    "Update rule": "ルールを更新"
   }
 }

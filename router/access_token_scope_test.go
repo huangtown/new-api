@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/content_retention"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -144,6 +145,62 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 		assert.Equal(t, "scope", rule.Kind(), key)
 		assert.Equal(t, service.AccessTokenScopeOf(permission), rule.Scope(), key)
 	}
+}
+
+func TestContentRetentionSettingsRequireRootSession(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.UserSession{}, &model.UserAccessToken{}, &model.AuditLog{}, &model.Option{}, &model.SystemTask{}))
+	previous := content_retention.Current()
+	t.Cleanup(func() { content_retention.Publish(previous) })
+	engine := gin.New()
+	SetApiRouter(engine)
+	root := model.User{Username: "retention-root", AffCode: "retroot", Role: common.RoleRootUser, Group: "default", Status: common.UserStatusEnabled}
+	admin := model.User{Username: "retention-admin", AffCode: "retadmin", Role: common.RoleAdminUser, Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&root).Error)
+	require.NoError(t, model.DB.Create(&admin).Error)
+	rootSession, err := service.CreateLoginSession(root.Id, "password", "127.0.0.1", "retention-test")
+	require.NoError(t, err)
+	adminSession, err := service.CreateLoginSession(admin.Id, "password", "127.0.0.1", "retention-test")
+	require.NoError(t, err)
+	suffix, err := common.GenerateRandomCharsKey(43)
+	require.NoError(t, err)
+	raw := model.AccessTokenPrefix + suffix
+	pat := model.UserAccessToken{Name: "retention scoped", TokenHash: model.AccessTokenFingerprint(raw), TokenHint: model.AccessTokenHint(raw)}
+	require.NoError(t, pat.SetScopes([]string{"option:read", "option:write"}))
+	require.NoError(t, model.CreateUserAccessToken(root.Id, &pat, service.AccessTokenMaxPerUser))
+
+	const path = "/api/option/content_retention"
+	const config = `{"enabled":true,"rules":[{"user_id":500,"groups":["vip"]}],"max_response_mb":8,"retention_days":30}`
+	for _, tc := range []struct {
+		name, token string
+		want        int
+	}{
+		{"anonymous", "", http.StatusUnauthorized},
+		{"admin session", adminSession.AccessToken, http.StatusForbidden},
+		{"root scoped token", raw, http.StatusForbidden},
+		{"root session", rootSession.AccessToken, http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodPut, http.MethodGet} {
+				request := httptest.NewRequest(method, path, strings.NewReader(config))
+				request.Header.Set("Content-Type", "application/json")
+				if tc.token != "" {
+					request.Header.Set("Authorization", "Bearer "+tc.token)
+				}
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, request)
+				require.Equal(t, tc.want, recorder.Code, "%s %s", method, recorder.Body.String())
+				if tc.want == http.StatusOK {
+					assert.Contains(t, recorder.Body.String(), `"user_id":500`)
+					assert.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+				} else {
+					assert.NotContains(t, recorder.Body.String(), `"user_id":500`)
+					assert.False(t, content_retention.Matches(500, "vip"))
+				}
+			}
+		})
+	}
+	assert.True(t, content_retention.Matches(500, "vip"))
 }
 
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {

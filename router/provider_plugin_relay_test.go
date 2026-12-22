@@ -2,6 +2,7 @@ package router
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +15,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,11 +28,13 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/content_retention"
 	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -129,7 +134,7 @@ func (h *relayHarness) waitIdle(t *testing.T) {
 	}
 }
 
-func newRelayHarness(t *testing.T) *relayHarness {
+func newRelayHarness(t *testing.T, handlers ...gin.HandlerFunc) *relayHarness {
 	t.Helper()
 	setupRelayRouterTestDB(t)
 	require.NoError(t, i18n.Init())
@@ -147,6 +152,7 @@ func newRelayHarness(t *testing.T) *relayHarness {
 	token := model.Token{UserId: user.Id, Key: relayTestToken, Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100_000_000, Group: "default"}
 	require.NoError(t, model.DB.Create(&token).Error)
 	engine := gin.New()
+	engine.Use(handlers...)
 	SetRelayRouter(engine)
 	SetTaskPluginProtocolRouter(engine)
 	harness := &relayHarness{upstream: newFakeUpstream(t), userID: user.Id, tokenID: token.Id}
@@ -233,6 +239,99 @@ var volatileReplyFields = regexp.MustCompile(`"(id|created|created_at|response_i
 
 func normalizedReply(text string) string {
 	return volatileReplyFields.ReplaceAllString(text, `"$1":0`)
+}
+
+func TestContentRetentionKeepsHTTPChatAndResponsesPayloads(t *testing.T) {
+	scratch := os.Getenv("NEW_API_RETENTION_TEST_DIR")
+	if scratch == "" {
+		t.Skip("set NEW_API_RETENTION_TEST_DIR to a scratch directory for the gzip output")
+	}
+	directory, err := os.MkdirTemp(scratch, "route-content-retention-")
+	require.NoError(t, err)
+	t.Setenv(content_retention.RetentionDirectoryEnv, directory)
+
+	previous := content_retention.Current()
+	t.Cleanup(func() { content_retention.Publish(previous) })
+	harness := newRelayHarness(t, middleware.RequestId())
+	content_retention.Publish(content_retention.Config{
+		Enabled:       true,
+		Rules:         []content_retention.Rule{{UserID: harness.userID, Groups: []string{"default"}}},
+		MaxResponseMB: content_retention.DefaultMaxResponseMB,
+		RetentionDays: content_retention.DefaultRetentionDays,
+	})
+	channel := harness.newChannel(constant.ChannelTypeAdvancedCustom, "local-test")
+	channel.SetOtherSettings(dto.ChannelOtherSettings{AdvancedCustom: &dto.AdvancedCustomConfig{
+		Routes: []dto.AdvancedCustomRoute{
+			{IncomingPath: "/v1/chat/completions", UpstreamPath: "/chat"},
+			{IncomingPath: "/v1/responses", UpstreamPath: "/chat", Converter: "openai_responses_to_openai_chat_completions"},
+		},
+	}})
+	harness.install(t, channel)
+
+	originals := map[string]string{
+		"/v1/chat/completions": strings.Replace(relayTestBody, `"max_tokens"`, `"stream":true,"max_tokens"`, 1),
+		"/v1/responses":        `{"model":"` + relayTestModel + `","input":"original Responses request"}`,
+	}
+	replies := make(map[string]string, len(originals))
+	requestIDs := make(map[string]string, len(originals))
+	for path, request := range originals {
+		reply := harness.post(t, path, request)
+		require.Equal(t, http.StatusOK, reply.status, reply.body)
+		require.NotEmpty(t, reply.body)
+		require.NotEmpty(t, reply.header.Get(common.RequestIdKey))
+		replies[path] = reply.body
+		requestIDs[path] = reply.header.Get(common.RequestIdKey)
+	}
+	assert.Contains(t, replies["/v1/chat/completions"], "data: ")
+	type retainedPayload struct {
+		RequestID    string `json:"request_id"`
+		Path         string `json:"path"`
+		UserID       int    `json:"user_id"`
+		Group        string `json:"group"`
+		RequestBody  string `json:"request_body"`
+		ResponseBody string `json:"response_body"`
+	}
+	var records []retainedPayload
+	require.Eventually(t, func() bool {
+		records = records[:0]
+		paths, err := filepath.Glob(filepath.Join(directory, "*.jsonl.gz"))
+		if err != nil {
+			return false
+		}
+		for _, path := range paths {
+			compressed, err := os.ReadFile(path)
+			if err != nil {
+				return false
+			}
+			reader, err := gzip.NewReader(bytes.NewReader(compressed))
+			if err != nil {
+				return false
+			}
+			decoded, err := io.ReadAll(reader)
+			_ = reader.Close()
+			if err != nil || len(decoded) == 0 {
+				return false
+			}
+			for line := range bytes.SplitSeq(bytes.TrimSpace(decoded), []byte("\n")) {
+				var record retainedPayload
+				if err := common.Unmarshal(line, &record); err != nil {
+					return false
+				}
+				records = append(records, record)
+			}
+		}
+		return len(records) == len(originals)
+	}, 5*time.Second, 15*time.Millisecond)
+	seen := make(map[string]bool)
+	for _, record := range records {
+		assert.False(t, seen[record.Path], record.Path)
+		seen[record.Path] = true
+		assert.Equal(t, harness.userID, record.UserID)
+		assert.Equal(t, "default", record.Group)
+		assert.Equal(t, requestIDs[record.Path], record.RequestID)
+		assert.Equal(t, originals[record.Path], record.RequestBody)
+		assert.Equal(t, replies[record.Path], record.ResponseBody)
+	}
 }
 
 // A relay-only plugin is an Advanced Custom channel under another name: the

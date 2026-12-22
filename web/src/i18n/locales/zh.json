@@ -7893,6 +7893,20 @@
     "Remove keyword {{kw}}": "移除关键词 {{kw}}",
     "Masked Status Code": "掩盖后状态码",
     "HTTP status code returned to the caller when the mask fires (100–599).": "掩盖触发时返回给调用方的 HTTP 状态码（100–599）。",
-    "Save billing error mask settings": "保存报错掩盖设置"
+    "Save billing error mask settings": "保存报错掩盖设置",
+    "API Content Retention": "API 内容留存",
+    "Archives contain original request and response content, including any sensitive data sent in the body": "留存文件包含请求和回复原文，包括正文中发送的敏感数据",
+    "Content retention settings saved": "内容留存设置已保存",
+    "Enable API content retention": "启用 API 内容留存",
+    "Enter a valid user ID and at least one group": "请输入有效的用户 ID 和至少一个分组",
+    "Enter valid retention rules JSON": "请输入有效的留存规则 JSON",
+    "Failed to save content retention settings": "保存内容留存设置失败",
+    "Groups, comma separated, or *": "分组，逗号分隔，或使用 *",
+    "JSON editor": "JSON 编辑器",
+    "Maximum response size (MB)": "最大响应大小（MB）",
+    "No retention rules configured": "尚未配置留存规则",
+    "Only matching API token requests are retained on the server": "仅留存匹配规则的 API Token 请求",
+    "Retention period (days)": "留存天数",
+    "Update rule": "更新规则"
   }
 }

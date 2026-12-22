@@ -371,6 +371,7 @@ func InitResources() error {
 		}
 	}
 	model.InitOptionMap()
+	middleware.StartContentRetentionWorker()
 
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()

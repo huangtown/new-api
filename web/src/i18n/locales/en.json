@@ -7893,6 +7893,20 @@
     "Remove keyword {{kw}}": "Remove keyword {{kw}}",
     "Masked Status Code": "Masked Status Code",
     "HTTP status code returned to the caller when the mask fires (100–599).": "HTTP status code returned to the caller when the mask fires (100–599).",
-    "Save billing error mask settings": "Save billing error mask settings"
+    "Save billing error mask settings": "Save billing error mask settings",
+    "API Content Retention": "API Content Retention",
+    "Archives contain original request and response content, including any sensitive data sent in the body": "Archives contain original request and response content, including any sensitive data sent in the body",
+    "Content retention settings saved": "Content retention settings saved",
+    "Enable API content retention": "Enable API content retention",
+    "Enter a valid user ID and at least one group": "Enter a valid user ID and at least one group",
+    "Enter valid retention rules JSON": "Enter valid retention rules JSON",
+    "Failed to save content retention settings": "Failed to save content retention settings",
+    "Groups, comma separated, or *": "Groups, comma separated, or *",
+    "JSON editor": "JSON editor",
+    "Maximum response size (MB)": "Maximum response size (MB)",
+    "No retention rules configured": "No retention rules configured",
+    "Only matching API token requests are retained on the server": "Only matching API token requests are retained on the server",
+    "Retention period (days)": "Retention period (days)",
+    "Update rule": "Update rule"
   }
 }

@@ -90,6 +90,8 @@ func SetRelayRouter(router *gin.Engine) {
 		//http router
 		httpRouter := relayV1Router.Group("")
 		httpRouter.Use(middleware.Distribute())
+		unsupportedRouter := httpRouter.Group("")
+		httpRouter.Use(middleware.ContentRetention())
 
 		// claude related routes
 		// TODO: /messages/count_tokens is disabled. The current controller.CountClaudeTokens
@@ -166,17 +168,17 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 
 		// not implemented
-		httpRouter.POST("/images/variations", controller.RelayNotImplemented)
-		httpRouter.GET("/files", controller.RelayNotImplemented)
-		httpRouter.POST("/files", controller.RelayNotImplemented)
-		httpRouter.DELETE("/files/:id", controller.RelayNotImplemented)
-		httpRouter.GET("/files/:id/content", controller.RelayNotImplemented)
-		httpRouter.POST("/fine-tunes", controller.RelayNotImplemented)
-		httpRouter.GET("/fine-tunes", controller.RelayNotImplemented)
-		httpRouter.GET("/fine-tunes/:id", controller.RelayNotImplemented)
-		httpRouter.POST("/fine-tunes/:id/cancel", controller.RelayNotImplemented)
-		httpRouter.GET("/fine-tunes/:id/events", controller.RelayNotImplemented)
-		httpRouter.DELETE("/models/:model", controller.RelayNotImplemented)
+		unsupportedRouter.POST("/images/variations", controller.RelayNotImplemented)
+		unsupportedRouter.GET("/files", controller.RelayNotImplemented)
+		unsupportedRouter.POST("/files", controller.RelayNotImplemented)
+		unsupportedRouter.DELETE("/files/:id", controller.RelayNotImplemented)
+		unsupportedRouter.GET("/files/:id/content", controller.RelayNotImplemented)
+		unsupportedRouter.POST("/fine-tunes", controller.RelayNotImplemented)
+		unsupportedRouter.GET("/fine-tunes", controller.RelayNotImplemented)
+		unsupportedRouter.GET("/fine-tunes/:id", controller.RelayNotImplemented)
+		unsupportedRouter.POST("/fine-tunes/:id/cancel", controller.RelayNotImplemented)
+		unsupportedRouter.GET("/fine-tunes/:id/events", controller.RelayNotImplemented)
+		unsupportedRouter.DELETE("/models/:model", controller.RelayNotImplemented)
 	}
 
 	relayMjRouter := router.Group("/mj")
@@ -213,6 +215,7 @@ func SetRelayRouter(router *gin.Engine) {
 	relayGeminiRouter.Use(middleware.TokenAuth())
 	relayGeminiRouter.Use(middleware.ModelRequestRateLimit())
 	relayGeminiRouter.Use(middleware.Distribute())
+	relayGeminiRouter.Use(middleware.ContentRetention())
 	{
 		// Gemini API 路径格式: /v1beta/models/{model_name}:{action}
 		relayGeminiRouter.POST("/models/*path", func(c *gin.Context) {

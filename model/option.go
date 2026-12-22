@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/content_retention"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -225,6 +226,8 @@ func LoadOptionsFromDatabase() error {
 	defer requestPolicyOptionMutex.Unlock()
 	passkeyOptionMutex.Lock()
 	defer passkeyOptionMutex.Unlock()
+	contentRetentionConfigMutex.Lock()
+	defer contentRetentionConfigMutex.Unlock()
 	options, err := AllOption()
 	if err != nil {
 		return err
@@ -235,7 +238,12 @@ func LoadOptionsFromDatabase() error {
 		}
 	}()
 	passkeyOptions := make(map[string]string)
+	retentionOptions := make(map[string]string)
 	for _, option := range options {
+		if content_retention.IsConfigOption(option.Key) {
+			retentionOptions[option.Key] = option.Value
+			continue
+		}
 		if IsPasskeyDomainOption(option.Key) {
 			passkeyOptions[option.Key] = option.Value
 			continue
@@ -246,6 +254,14 @@ func LoadOptionsFromDatabase() error {
 		}
 	}
 	applyPasskeyDomainOptions(passkeyOptions)
+	retention, err := content_retention.FromOptions(retentionOptions)
+	if err != nil {
+		// A malformed persisted rule set must not keep an older capture policy active.
+		content_retention.SuspendInvalidConfig()
+		common.SysError(common.LogText("invalid content retention settings; capture and cleanup suspended"))
+		return nil
+	}
+	content_retention.Publish(retention)
 	return nil
 }
 
@@ -262,6 +278,9 @@ func SyncOptions(frequency int) {
 func validateOptionValue(key string, value string) error {
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
+	}
+	if content_retention.IsConfigOption(key) {
+		return common.NewMessage("Invalid parameters")
 	}
 	if err := operation_setting.ValidateQuotaOption(key, value); err != nil {
 		return err
