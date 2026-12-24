@@ -121,8 +121,11 @@ export const Route = createRootRouteWithContext<{
     }
 
     const pathname = location?.pathname || ''
+    const isStatusMirrorRoute = pathname.startsWith('/status/')
     const needsSetupCheck =
-      !setupStatusChecked && !pathname.startsWith('/setup')
+      !setupStatusChecked &&
+      !pathname.startsWith('/setup') &&
+      !isStatusMirrorRoute
     const authBootstrap = bootstrapAuthentication()
 
     // 只检查 setup 状态（如果需要）
