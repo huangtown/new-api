@@ -261,6 +261,45 @@ func TestModelSquareGroupVisibility(t *testing.T) {
 	}
 }
 
+func TestPerformanceShowcaseFiltersGroupsForEachUser(t *testing.T) {
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+	})
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.PerfMetric{}))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"internal":2}`))
+
+	bucketTs := time.Now().Unix()
+	require.NoError(t, db.Create(&[]model.PerfMetric{
+		{ModelName: "shared-model", Group: "default", BucketTs: bucketTs, RequestCount: 2, SuccessCount: 1, TtftSumMs: 300, TtftCount: 2, CacheRequestCount: 2, CacheHitCount: 1},
+		{ModelName: "internal-model", Group: "internal", BucketTs: bucketTs, RequestCount: 1, SuccessCount: 1, TtftSumMs: 100, TtftCount: 1, CacheRequestCount: 1},
+	}).Error)
+
+	guest := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase", "")
+	require.Len(t, guest.Groups, 1)
+	assert.Equal(t, "default", guest.Groups[0].Group)
+	assert.Equal(t, 50.0, guest.Groups[0].SuccessRate)
+	assert.Equal(t, int64(150), guest.Groups[0].AvgTtftMs)
+	require.NotNil(t, guest.Groups[0].CacheHitRate)
+	assert.Equal(t, 50.0, *guest.Groups[0].CacheHitRate)
+
+	member := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase", "internal")
+	require.Len(t, member.Groups, 2)
+	assert.Equal(t, []string{"default", "internal"}, []string{member.Groups[0].Group, member.Groups[1].Group})
+	selected := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=internal", "internal")
+	require.Len(t, selected.Groups, 1)
+	assert.Equal(t, "internal", selected.Groups[0].Group)
+	filteredUnauthorized := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=internal", "")
+	assert.Empty(t, filteredUnauthorized.Groups)
+	filteredSelection := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=unknown&group=default", "internal")
+	require.Len(t, filteredSelection.Groups, 1)
+	assert.Equal(t, "default", filteredSelection.Groups[0].Group)
+}
+
 func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalOrder := *operation_setting.GetModelSquareSetting()

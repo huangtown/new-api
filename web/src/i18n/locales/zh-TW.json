@@ -7907,6 +7907,20 @@
     "No retention rules configured": "尚未設定留存規則",
     "Only matching API token requests are retained on the server": "僅留存符合規則的 API Token 請求",
     "Retention period (days)": "留存天數",
-    "Update rule": "更新規則"
+    "Update rule": "更新規則",
+    "Performance Showcase": "效能展示",
+    "Group success, first-token latency, and cache hit rates.": "分組成功率、首字延遲和快取命中率。",
+    "Require login to view performance": "需要登入才能查看效能資料",
+    "Visitors must authenticate before accessing performance metrics.": "訪客必須登入後才能查看效能指標。",
+    "Performance metrics by group over the selected period.": "所選時段內各分組的效能指標。",
+    "Last hour": "最近 1 小時",
+    "Last 6 hours": "最近 6 小時",
+    "Last 24 hours": "最近 24 小時",
+    "Performance by group": "分組效能",
+    "Cache hit rate": "快取命中率",
+    "Unable to load performance data": "無法載入效能資料",
+    "No group performance data for this period": "此時段沒有分組效能資料",
+    "Metrics": "指標",
+    "Select metrics": "選擇指標"
   }
 }

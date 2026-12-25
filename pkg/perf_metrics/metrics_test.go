@@ -17,6 +17,24 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type releasedPerfMetric struct {
+	Id             int    `gorm:"primaryKey"`
+	ModelName      string `gorm:"size:128;uniqueIndex:idx_perf_model_group_bucket,priority:1"`
+	Group          string `gorm:"column:group;size:64;uniqueIndex:idx_perf_model_group_bucket,priority:2"`
+	BucketTs       int64  `gorm:"uniqueIndex:idx_perf_model_group_bucket,priority:3;index:idx_perf_bucket_ts"`
+	RequestCount   int64  `gorm:"default:0"`
+	SuccessCount   int64  `gorm:"default:0"`
+	TotalLatencyMs int64  `gorm:"default:0"`
+	TtftSumMs      int64  `gorm:"default:0"`
+	TtftCount      int64  `gorm:"default:0"`
+	OutputTokens   int64  `gorm:"default:0"`
+	GenerationMs   int64  `gorm:"default:0"`
+}
+
+func (releasedPerfMetric) TableName() string {
+	return "perf_metrics"
+}
+
 func TestClassifyRelayOutcome(t *testing.T) {
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -173,6 +191,25 @@ func TestRecordImmediateTaskResultSamplesSuccessOnly(t *testing.T) {
 	}, got)
 }
 
+func TestRecordRelayResultCarriesCacheObservation(t *testing.T) {
+	hotBuckets.Clear()
+	t.Cleanup(func() { hotBuckets.Clear() })
+	info := &relaycommon.RelayInfo{
+		OriginModelName:          "chat-model",
+		UsingGroup:               "vip",
+		StartTime:                time.Now().Add(-time.Second),
+		PerformanceCacheObserved: true,
+		PerformanceCacheHit:      true,
+	}
+
+	RecordRelayResult(context.Background(), info, nil)
+
+	got := mergedHotBuckets()[bucketKey{model: "chat-model", group: "vip"}]
+	assert.Equal(t, int64(1), got.requestCount)
+	assert.Equal(t, int64(1), got.cacheRequestCount)
+	assert.Equal(t, int64(1), got.cacheHitCount)
+}
+
 func mergedHotBuckets() map[bucketKey]counters {
 	merged := map[bucketKey]counters{}
 	hotBuckets.Range(func(key, value any) bool {
@@ -214,7 +251,20 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
 			require.NoError(t, db.Migrator().DropTable(&model.PerfMetric{}))
+			require.NoError(t, db.AutoMigrate(&releasedPerfMetric{}))
+			releasedRow := releasedPerfMetric{
+				ModelName: "released-model", Group: "a", BucketTs: time.Now().Add(-31 * 24 * time.Hour).Unix(),
+				RequestCount: 7, SuccessCount: 6, TtftSumMs: 800, TtftCount: 4,
+			}
+			require.NoError(t, db.Create(&releasedRow).Error)
 			require.NoError(t, db.AutoMigrate(&model.PerfMetric{}))
+			require.NoError(t, db.AutoMigrate(&model.PerfMetric{}))
+			var upgradedRow model.PerfMetric
+			require.NoError(t, db.Where("model_name = ?", "released-model").First(&upgradedRow).Error)
+			assert.Equal(t, releasedRow.RequestCount, upgradedRow.RequestCount)
+			assert.Equal(t, releasedRow.SuccessCount, upgradedRow.SuccessCount)
+			assert.Zero(t, upgradedRow.CacheRequestCount)
+			assert.Zero(t, upgradedRow.CacheHitCount)
 			versionQuery := "SELECT version()"
 			if dialect.name == "sqlite" {
 				versionQuery = "SELECT sqlite_version()"
@@ -228,7 +278,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			hour := now.Unix() - now.Unix()%3600 - 3600
 			// Historical counters remain usable without reclassification or migration.
 			for _, row := range []model.PerfMetric{
-				{ModelName: "test-model", Group: "a", BucketTs: hour, RequestCount: 100, SuccessCount: 100, TotalLatencyMs: 100000, TtftCount: 100, TtftSumMs: 10000, OutputTokens: 200, GenerationMs: 40000},
+				{ModelName: "test-model", Group: "a", BucketTs: hour, RequestCount: 100, SuccessCount: 100, TotalLatencyMs: 100000, TtftCount: 100, TtftSumMs: 10000, OutputTokens: 200, GenerationMs: 40000, CacheRequestCount: 100, CacheHitCount: 80},
 				{ModelName: "test-model", Group: "inactive", BucketTs: hour, RequestCount: 100},
 				{ModelName: "test-model", Group: "a", BucketTs: start - 3600, RequestCount: 100},
 			} {
@@ -243,7 +293,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.Equal(t, 100.0, businessRejected.Summary.SuccessRate)
 
 			failure := &atomicBucket{}
-			failure.add(Sample{LatencyMs: 2000})
+			failure.add(Sample{LatencyMs: 2000, CacheObserved: true, CacheHit: true})
 			hotBuckets.Store(bucketKey{model: "test-model", group: "b", bucketTs: hour}, failure)
 			before, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
@@ -254,6 +304,17 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.Equal(t, hour, before.Series[0].Ts)
 			assert.InDelta(t, 99.01, before.Series[0].SuccessRate, 0.01)
 			require.Len(t, before.Groups, 2)
+			groupSummary, err := QueryGroupSummary(24, groups)
+			require.NoError(t, err)
+			require.Len(t, groupSummary.Groups, 2)
+			assert.Equal(t, GroupSummary{
+				Group: "a", RequestCount: 100, SuccessRate: 100, AvgTtftMs: 100,
+				CacheRequestCount: 100, CacheHitCount: 80, CacheHitRate: lo.ToPtr(80.0),
+			}, groupSummary.Groups[0])
+			assert.Equal(t, GroupSummary{
+				Group: "b", RequestCount: 1, SuccessRate: 0, AvgTtftMs: 0,
+				CacheRequestCount: 1, CacheHitCount: 1, CacheHitRate: lo.ToPtr(100.0),
+			}, groupSummary.Groups[1])
 
 			summary, err := QuerySummaryAll(24, groups)
 			require.NoError(t, err)
@@ -272,6 +333,9 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, before.Summary, after.Summary)
 			assert.Equal(t, before.Series, after.Series)
+			persistedGroups, err := QueryGroupSummary(24, groups)
+			require.NoError(t, err)
+			assert.Equal(t, groupSummary.Groups, persistedGroups.Groups)
 
 			RecordRelayResult(context.Background(), &relaycommon.RelayInfo{OriginModelName: "test-model", UsingGroup: "a", StartTime: now}, types.InitOpenAIError("context_length_exceeded", 400))
 			after, err = Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})

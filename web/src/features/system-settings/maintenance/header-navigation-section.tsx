@@ -55,6 +55,8 @@ const headerNavSchema = z.object({
   pricingRequireAuth: z.boolean(),
   rankingsEnabled: z.boolean(),
   rankingsRequireAuth: z.boolean(),
+  performanceEnabled: z.boolean(),
+  performanceRequireAuth: z.boolean(),
   docs: z.boolean(),
   about: z.boolean(),
 })
@@ -89,6 +91,14 @@ const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
     config.rankings?.requireAuth === undefined
       ? HEADER_NAV_DEFAULT.rankings.requireAuth
       : Boolean(config.rankings.requireAuth),
+  performanceEnabled:
+    config.performance?.enabled === undefined
+      ? HEADER_NAV_DEFAULT.performance.enabled
+      : Boolean(config.performance.enabled),
+  performanceRequireAuth:
+    config.performance?.requireAuth === undefined
+      ? HEADER_NAV_DEFAULT.performance.requireAuth
+      : Boolean(config.performance.requireAuth),
   docs:
     config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
   about:
@@ -130,6 +140,11 @@ export function HeaderNavigationSection({
         ...(config.rankings ?? HEADER_NAV_DEFAULT.rankings),
         enabled: values.rankingsEnabled,
         requireAuth: values.rankingsRequireAuth,
+      },
+      performance: {
+        ...(config.performance ?? HEADER_NAV_DEFAULT.performance),
+        enabled: values.performanceEnabled,
+        requireAuth: values.performanceRequireAuth,
       },
     }
 
@@ -178,7 +193,10 @@ export function HeaderNavigationSection({
   const accessModules: Array<{
     enabledKey: keyof HeaderNavFormValues
     requireAuthKey: keyof HeaderNavFormValues
-    requireAuthDependsOn: 'pricingEnabled' | 'rankingsEnabled'
+    requireAuthDependsOn:
+      | 'pricingEnabled'
+      | 'rankingsEnabled'
+      | 'performanceEnabled'
     title: string
     description: string
     requireAuthTitle: string
@@ -204,6 +222,19 @@ export function HeaderNavigationSection({
       requireAuthTitle: t('Require login to view rankings'),
       requireAuthDescription: t(
         'Visitors must authenticate before accessing the rankings page.'
+      ),
+    },
+    {
+      enabledKey: 'performanceEnabled',
+      requireAuthKey: 'performanceRequireAuth',
+      requireAuthDependsOn: 'performanceEnabled',
+      title: t('Performance Showcase'),
+      description: t(
+        'Group success, first-token latency, and cache hit rates.'
+      ),
+      requireAuthTitle: t('Require login to view performance'),
+      requireAuthDescription: t(
+        'Visitors must authenticate before accessing performance metrics.'
       ),
     },
   ]

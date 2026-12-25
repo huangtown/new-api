@@ -7907,6 +7907,20 @@
     "No retention rules configured": "保存ルールがありません",
     "Only matching API token requests are retained on the server": "ルールに一致する API トークンのリクエストのみサーバーに保存されます",
     "Retention period (days)": "保存期間（日）",
-    "Update rule": "ルールを更新"
+    "Update rule": "ルールを更新",
+    "Performance Showcase": "パフォーマンス",
+    "Group success, first-token latency, and cache hit rates.": "グループ別の成功率、初回トークンまでの遅延、キャッシュヒット率。",
+    "Require login to view performance": "パフォーマンスの表示にはログインが必要です",
+    "Visitors must authenticate before accessing performance metrics.": "パフォーマンス指標を表示するにはログインが必要です。",
+    "Performance metrics by group over the selected period.": "選択した期間のグループ別パフォーマンス指標",
+    "Last hour": "過去 1 時間",
+    "Last 6 hours": "過去 6 時間",
+    "Last 24 hours": "過去 24 時間",
+    "Performance by group": "グループ別パフォーマンス",
+    "Cache hit rate": "キャッシュヒット率",
+    "Unable to load performance data": "パフォーマンスデータを読み込めません",
+    "No group performance data for this period": "この期間のグループ別パフォーマンスデータはありません",
+    "Metrics": "指標",
+    "Select metrics": "指標を選択"
   }
 }

@@ -7907,6 +7907,20 @@
     "No retention rules configured": "Правила хранения не настроены",
     "Only matching API token requests are retained on the server": "На сервере сохраняются только запросы с API-токеном, соответствующие правилам",
     "Retention period (days)": "Срок хранения (дни)",
-    "Update rule": "Обновить правило"
+    "Update rule": "Обновить правило",
+    "Performance Showcase": "Показатели производительности",
+    "Group success, first-token latency, and cache hit rates.": "Успешность, задержка до первого токена и доля попаданий в кэш по группам.",
+    "Require login to view performance": "Для просмотра производительности требуется вход",
+    "Visitors must authenticate before accessing performance metrics.": "Для просмотра показателей производительности посетителям необходимо войти.",
+    "Performance metrics by group over the selected period.": "Показатели производительности по группам за выбранный период.",
+    "Last hour": "За последний час",
+    "Last 6 hours": "За последние 6 часов",
+    "Last 24 hours": "За последние 24 часа",
+    "Performance by group": "Производительность по группам",
+    "Cache hit rate": "Доля попаданий в кэш",
+    "Unable to load performance data": "Не удалось загрузить данные производительности",
+    "No group performance data for this period": "За этот период нет данных производительности по группам",
+    "Metrics": "Метрики",
+    "Select metrics": "Выберите метрики"
   }
 }

@@ -58,14 +58,16 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		generationMs = latencyMs
 	}
 	Record(Sample{
-		Model:        info.OriginModelName,
-		Group:        info.UsingGroup,
-		LatencyMs:    latencyMs,
-		TtftMs:       ttftMs,
-		HasTtft:      hasTtft,
-		Success:      outcome == OutcomeSuccess,
-		OutputTokens: info.PerformanceOutputTokens,
-		GenerationMs: generationMs,
+		Model:         info.OriginModelName,
+		Group:         info.UsingGroup,
+		LatencyMs:     latencyMs,
+		TtftMs:        ttftMs,
+		HasTtft:       hasTtft,
+		Success:       outcome == OutcomeSuccess,
+		CacheObserved: info.PerformanceCacheObserved,
+		CacheHit:      info.PerformanceCacheHit,
+		OutputTokens:  info.PerformanceOutputTokens,
+		GenerationMs:  generationMs,
 	})
 }
 
@@ -207,6 +209,85 @@ func Query(params QueryParams) (QueryResult, error) {
 	result := buildQueryResult(params.Model, merged)
 	result.WindowStart, result.WindowEnd = startTs, endTs
 	return result, nil
+}
+
+func QueryGroupSummary(hours int, groups []string) (GroupSummaryResult, error) {
+	now := time.Now()
+	startTs, endTs := queryWindow(now, hours)
+	allowedGroups := allowedGroupSet(groups)
+	totals := map[string]counters{}
+
+	rows, err := model.GetPerfMetricsGroupSummaryAll(startTs, endTs, groups)
+	if err != nil {
+		return GroupSummaryResult{}, err
+	}
+	for _, row := range rows {
+		current := totals[row.GroupName]
+		current.requestCount += row.RequestCount
+		current.successCount += row.SuccessCount
+		current.ttftSumMs += row.TtftSumMs
+		current.ttftCount += row.TtftCount
+		current.cacheRequestCount += row.CacheRequestCount
+		current.cacheHitCount += row.CacheHitCount
+		totals[row.GroupName] = current
+	}
+
+	hotBuckets.Range(func(key, value any) bool {
+		k := key.(bucketKey)
+		if k.bucketTs < startTs || k.bucketTs > endTs {
+			return true
+		}
+		if allowedGroups != nil {
+			if _, ok := allowedGroups[k.group]; !ok {
+				return true
+			}
+		}
+		current := totals[k.group]
+		mergeGroupCounters(&current, value.(*atomicBucket).snapshot())
+		totals[k.group] = current
+		return true
+	})
+
+	groupNames := make([]string, 0, len(totals))
+	for group, total := range totals {
+		if total.requestCount > 0 {
+			groupNames = append(groupNames, group)
+		}
+	}
+	sort.Strings(groupNames)
+
+	result := GroupSummaryResult{
+		WindowStart: startTs,
+		WindowEnd:   endTs,
+		Groups:      make([]GroupSummary, 0, len(groupNames)),
+	}
+	for _, group := range groupNames {
+		total := totals[group]
+		var cacheHitRate *float64
+		if total.cacheRequestCount > 0 {
+			rate := math.Round(float64(total.cacheHitCount)/float64(total.cacheRequestCount)*10000) / 100
+			cacheHitRate = &rate
+		}
+		result.Groups = append(result.Groups, GroupSummary{
+			Group:             group,
+			RequestCount:      total.requestCount,
+			SuccessRate:       math.Round(successRate(total)*100) / 100,
+			AvgTtftMs:         avg(total.ttftSumMs, total.ttftCount),
+			CacheRequestCount: total.cacheRequestCount,
+			CacheHitCount:     total.cacheHitCount,
+			CacheHitRate:      cacheHitRate,
+		})
+	}
+	return result, nil
+}
+
+func mergeGroupCounters(target *counters, value counters) {
+	target.requestCount += value.requestCount
+	target.successCount += value.successCount
+	target.ttftSumMs += value.ttftSumMs
+	target.ttftCount += value.ttftCount
+	target.cacheRequestCount += value.cacheRequestCount
+	target.cacheHitCount += value.cacheHitCount
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
@@ -442,6 +523,8 @@ func mergeCounters(merged map[bucketKey]counters, key bucketKey, value counters)
 	current.ttftCount += value.ttftCount
 	current.outputTokens += value.outputTokens
 	current.generationMs += value.generationMs
+	current.cacheRequestCount += value.cacheRequestCount
+	current.cacheHitCount += value.cacheHitCount
 	merged[key] = current
 }
 
@@ -590,6 +673,12 @@ func recordRedis(key bucketKey, sample Sample) {
 	if sample.OutputTokens > 0 && sample.GenerationMs > 0 {
 		pipe.HIncrBy(ctx, redisKey, "out", sample.OutputTokens)
 		pipe.HIncrBy(ctx, redisKey, "gen_ms", sample.GenerationMs)
+	}
+	if sample.CacheObserved {
+		pipe.HIncrBy(ctx, redisKey, "cache_req", 1)
+		if sample.CacheHit {
+			pipe.HIncrBy(ctx, redisKey, "cache_hit", 1)
+		}
 	}
 	pipe.Expire(ctx, redisKey, time.Hour)
 	_, _ = pipe.Exec(ctx)

@@ -1,0 +1,253 @@
+import { useQuery } from '@tanstack/react-query'
+import { Activity, HeartPulse } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  StaticDataTable,
+  staticDataTableClassNames as tableStyles,
+} from '@/components/data-table'
+import { EmptyState } from '@/components/empty-state'
+import { ErrorState } from '@/components/error-state'
+import { GroupBadge } from '@/components/group-badge'
+import { PublicLayout } from '@/components/layout'
+import { LoadingState } from '@/components/loading-state'
+import { PageTransition } from '@/components/page-transition'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  formatLatency,
+  formatUptimePct,
+} from '@/features/performance-metrics/lib/format'
+import { getPerformanceShowcase } from '@/features/performance-showcase/api'
+import type { PerformanceShowcaseGroup } from '@/features/performance-showcase/types'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
+
+import { PerformanceShowcaseFilters } from './showcase-filters'
+
+const PERFORMANCE_METRIC_IDS = [
+  'requests',
+  'success-rate',
+  'ttft',
+  'cache-hit-rate',
+] as const
+
+type PerformanceMetricId = (typeof PERFORMANCE_METRIC_IDS)[number]
+
+const PERFORMANCE_WINDOWS = [
+  { hours: 1, label: 'Last hour' },
+  { hours: 6, label: 'Last 6 hours' },
+  { hours: 24, label: 'Last 24 hours' },
+  { hours: 168, label: 'Last 7 days' },
+] as const
+
+export function PerformanceShowcase() {
+  const { t, i18n } = useTranslation()
+  const [hours, setHours] = useState<number>(24)
+  const [selectedGroups, setSelectedGroups] = useState<string[] | null>(null)
+  const [selectedMetrics, setSelectedMetrics] = useState<PerformanceMetricId[]>(
+    [...PERFORMANCE_METRIC_IDS]
+  )
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const metricsQuery = useQuery({
+    queryKey: ['performance-showcase', hours, selectedGroups],
+    queryFn: async () =>
+      requireServerSuccess(
+        await getPerformanceShowcase(hours, selectedGroups ?? undefined)
+      ),
+    enabled: selectedGroups === null || selectedGroups.length > 0,
+    placeholderData: (previousData) => previousData,
+    staleTime: 60 * 1000,
+    retry: false,
+  })
+
+  const groups = useMemo(
+    () => metricsQuery.data?.data.groups ?? [],
+    [metricsQuery.data]
+  )
+  const responseAvailableGroups = useMemo(
+    () =>
+      metricsQuery.data?.data.available_groups ??
+      metricsQuery.data?.data.groups.map((group) => group.group) ??
+      [],
+    [metricsQuery.data]
+  )
+
+  const visibleGroups = useMemo(() => {
+    if (selectedGroups === null) return groups
+    const selected = new Set(selectedGroups)
+    return groups.filter((group) => selected.has(group.group))
+  }, [groups, selectedGroups])
+  const isLoading =
+    metricsQuery.isPending &&
+    !(selectedGroups !== null && selectedGroups.length === 0)
+
+  const columns = useMemo(() => {
+    const allColumns = [
+      {
+        id: 'group',
+        header: t('Group'),
+        className: tableStyles.compactHeaderCell,
+        cellClassName: tableStyles.compactCell,
+        cell: (group: PerformanceShowcaseGroup) => (
+          <GroupBadge group={group.group} size='sm' />
+        ),
+      },
+      {
+        id: 'requests',
+        header: t('Requests'),
+        className: tableStyles.compactHeaderCellRight,
+        cellClassName: tableStyles.compactNumericCell,
+        cell: (group: PerformanceShowcaseGroup) =>
+          formatNumber(group.request_count, locale),
+      },
+      {
+        id: 'success-rate',
+        header: t('Success rate'),
+        className: tableStyles.compactHeaderCellRight,
+        cellClassName: tableStyles.compactNumericCell,
+        cell: (group: PerformanceShowcaseGroup) =>
+          formatUptimePct(group.success_rate),
+      },
+      {
+        id: 'ttft',
+        header: t('Average TTFT'),
+        className: tableStyles.compactHeaderCellRight,
+        cellClassName: tableStyles.compactNumericCell,
+        cell: (group: PerformanceShowcaseGroup) =>
+          formatLatency(group.avg_ttft_ms),
+      },
+      {
+        id: 'cache-hit-rate',
+        header: t('Cache hit rate'),
+        className: tableStyles.compactHeaderCellRight,
+        cellClassName: tableStyles.compactNumericCell,
+        cell: (group: PerformanceShowcaseGroup) =>
+          formatCacheHitRate(group, locale),
+      },
+    ]
+    const selected = new Set(selectedMetrics)
+    return allColumns.filter(
+      (column) =>
+        column.id === 'group' || selected.has(column.id as PerformanceMetricId)
+    )
+  }, [locale, selectedMetrics, t])
+
+  return (
+    <PublicLayout showMainContainer={false}>
+      <PageTransition className='mx-auto w-full max-w-6xl px-4 pt-20 pb-10 sm:px-6'>
+        <header className='mb-6 space-y-4'>
+          <div>
+            <h1 className='text-3xl font-semibold tracking-tight'>
+              {t('Performance Showcase')}
+            </h1>
+            <p className='text-muted-foreground mt-2 text-sm'>
+              {t('Performance metrics by group over the selected period.')}
+            </p>
+          </div>
+          <div className='grid gap-3 sm:grid-cols-3'>
+            <div className='grid gap-1.5'>
+              <label
+                htmlFor='performance-showcase-range'
+                className='text-muted-foreground text-xs font-medium'
+              >
+                {t('Time range')}
+              </label>
+              <Select
+                value={String(hours)}
+                onValueChange={(value) => {
+                  if (value) setHours(Number(value))
+                }}
+              >
+                <SelectTrigger
+                  id='performance-showcase-range'
+                  className='w-full'
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PERFORMANCE_WINDOWS.map((option) => (
+                    <SelectItem key={option.hours} value={String(option.hours)}>
+                      {t(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <PerformanceShowcaseFilters
+              availableGroups={responseAvailableGroups}
+              selectedGroups={selectedGroups ?? responseAvailableGroups}
+              onGroupsChange={setSelectedGroups}
+              selectedMetrics={selectedMetrics}
+              onMetricsChange={(values) =>
+                setSelectedMetrics(
+                  values.filter((value): value is PerformanceMetricId =>
+                    PERFORMANCE_METRIC_IDS.includes(
+                      value as PerformanceMetricId
+                    )
+                  )
+                )
+              }
+            />
+          </div>
+        </header>
+
+        {isLoading && <LoadingState />}
+        {metricsQuery.isError && (
+          <ErrorState
+            title={t('Unable to load performance data')}
+            onRetry={() => void metricsQuery.refetch()}
+          />
+        )}
+        {!isLoading &&
+          !metricsQuery.isError &&
+          (visibleGroups.length === 0 ? (
+            <EmptyState
+              title={t('No group performance data for this period')}
+              className='min-h-[240px] rounded-xl border'
+            />
+          ) : (
+            <section aria-label={t('Performance by group')}>
+              <div className='mb-3 flex items-center gap-2'>
+                <Activity className='text-primary size-4' aria-hidden='true' />
+                <h2 className='text-sm font-semibold'>
+                  {t('Performance by group')}
+                </h2>
+              </div>
+              <StaticDataTable
+                className='rounded-xl'
+                tableClassName='text-sm'
+                headerRowClassName={tableStyles.compactHeaderRow}
+                data={visibleGroups}
+                getRowKey={(group) => group.group}
+                columns={columns}
+              />
+              <p className='text-muted-foreground mt-3 flex items-center gap-1.5 text-xs'>
+                <HeartPulse className='size-3.5' aria-hidden='true' />
+                {t(
+                  'Hit criteria: If cached tokens exist in usage, it counts as a hit.'
+                )}
+              </p>
+            </section>
+          ))}
+      </PageTransition>
+    </PublicLayout>
+  )
+}
+
+function formatCacheHitRate(
+  group: PerformanceShowcaseGroup,
+  locale?: string
+): string {
+  if (group.cache_hit_rate == null || group.cache_request_count <= 0) {
+    return '—'
+  }
+  return `${formatNumber(group.cache_hit_count, locale)} / ${formatNumber(group.cache_request_count, locale)} (${formatUptimePct(group.cache_hit_rate)})`
+}

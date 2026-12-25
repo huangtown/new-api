@@ -7907,6 +7907,20 @@
     "No retention rules configured": "Chưa thiết lập quy tắc lưu trữ",
     "Only matching API token requests are retained on the server": "Chỉ các yêu cầu dùng mã API khớp quy tắc mới được lưu trên máy chủ",
     "Retention period (days)": "Thời gian lưu trữ (ngày)",
-    "Update rule": "Cập nhật quy tắc"
+    "Update rule": "Cập nhật quy tắc",
+    "Performance Showcase": "Hiệu suất",
+    "Group success, first-token latency, and cache hit rates.": "Tỷ lệ thành công, độ trễ token đầu tiên và tỷ lệ cache hit theo nhóm.",
+    "Require login to view performance": "Cần đăng nhập để xem hiệu suất",
+    "Visitors must authenticate before accessing performance metrics.": "Khách truy cập cần đăng nhập để xem các chỉ số hiệu suất.",
+    "Performance metrics by group over the selected period.": "Chỉ số hiệu suất theo nhóm trong khoảng thời gian đã chọn.",
+    "Last hour": "1 giờ qua",
+    "Last 6 hours": "6 giờ qua",
+    "Last 24 hours": "24 giờ qua",
+    "Performance by group": "Hiệu suất theo nhóm",
+    "Cache hit rate": "Tỷ lệ cache hit",
+    "Unable to load performance data": "Không thể tải dữ liệu hiệu suất",
+    "No group performance data for this period": "Không có dữ liệu hiệu suất theo nhóm trong khoảng thời gian này",
+    "Metrics": "Chỉ số",
+    "Select metrics": "Chọn chỉ số"
   }
 }

@@ -2,7 +2,9 @@ package controller
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -29,6 +31,50 @@ func usablePerfMetricGroups(c *gin.Context) []string {
 
 func GetPerfMetricsSummary(c *gin.Context) {
 	getPerfMetricsSummary(c, usablePerfMetricGroups(c))
+}
+
+func GetPerformanceShowcase(c *gin.Context) {
+	hours := 24
+	if rawHours := c.Query("hours"); rawHours != "" {
+		if parsed, err := strconv.Atoi(rawHours); err == nil {
+			hours = parsed
+		}
+	}
+
+	allowedGroups := usablePerfMetricGroups(c)
+	slices.Sort(allowedGroups)
+	selectedGroups := allowedGroups
+	if rawGroups, present := c.Request.URL.Query()["group"]; present {
+		allowed := make(map[string]struct{}, len(allowedGroups))
+		for _, group := range allowedGroups {
+			allowed[group] = struct{}{}
+		}
+		selectedGroups = make([]string, 0, len(rawGroups))
+		seen := make(map[string]struct{}, len(rawGroups))
+		for _, rawGroup := range rawGroups {
+			group := strings.TrimSpace(rawGroup)
+			if _, ok := allowed[group]; !ok {
+				continue
+			}
+			if _, ok := seen[group]; ok {
+				continue
+			}
+			seen[group] = struct{}{}
+			selectedGroups = append(selectedGroups, group)
+		}
+	}
+
+	result, err := perfmetrics.QueryGroupSummary(hours, selectedGroups)
+	if err != nil {
+		common.ApiErrorStatus(c, http.StatusInternalServerError, err)
+		return
+	}
+	result.AvailableGroups = allowedGroups
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    result,
+	})
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {

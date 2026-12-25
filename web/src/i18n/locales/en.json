@@ -7907,6 +7907,20 @@
     "No retention rules configured": "No retention rules configured",
     "Only matching API token requests are retained on the server": "Only matching API token requests are retained on the server",
     "Retention period (days)": "Retention period (days)",
-    "Update rule": "Update rule"
+    "Update rule": "Update rule",
+    "Performance Showcase": "Performance Showcase",
+    "Group success, first-token latency, and cache hit rates.": "Group success, first-token latency, and cache hit rates.",
+    "Require login to view performance": "Require login to view performance",
+    "Visitors must authenticate before accessing performance metrics.": "Visitors must authenticate before accessing performance metrics.",
+    "Performance metrics by group over the selected period.": "Performance metrics by group over the selected period.",
+    "Last hour": "Last hour",
+    "Last 6 hours": "Last 6 hours",
+    "Last 24 hours": "Last 24 hours",
+    "Performance by group": "Performance by group",
+    "Cache hit rate": "Cache hit rate",
+    "Unable to load performance data": "Unable to load performance data",
+    "No group performance data for this period": "No group performance data for this period",
+    "Metrics": "Metrics",
+    "Select metrics": "Select metrics"
   }
 }

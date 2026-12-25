@@ -1,0 +1,532 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+.status-mirror-page {
+  --status-lightning-light: initial;
+  --status-lightning-dark: ;
+  color-scheme: light;
+  --status-background: #f6f7fb;
+  --status-surface: #fff;
+  --status-subtle: #f5f6fa;
+  --status-hover: #eef0f6;
+  --status-ink: #191e31;
+  --status-muted: #59647b;
+  --status-faint: #667188;
+  --status-line: #e4e7ef;
+  --status-primary: #5146d9;
+  --status-success: #087958;
+  --status-success-soft: #e4f8f0;
+  --status-warning: #9d5c08;
+  --status-warning-soft: #fff4dd;
+  --status-danger: #bd3547;
+  --status-danger-soft: #ffebef;
+  --status-series: #6158f1;
+  --status-positive: #1eb58b;
+  --status-caution: #f5ad37;
+  --status-negative: #f17278;
+  --status-inactive: #b6bfd2;
+  --status-shadow: 0 2px 5px #17245104, 0 1px 2px #17245104;
+  --status-radius: 8px;
+  --status-panel-radius: 12px;
+  --status-pad: 20px;
+  --status-gap: 18px;
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  padding: 36px 20px 48px;
+  display: grid;
+  gap: var(--status-gap);
+  width: 100%;
+  background: var(--status-background);
+  color: var(--status-ink);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Arial,
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Noto Sans CJK SC',
+    sans-serif;
+  font-size: 14px;
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+.status-mirror-page[data-theme='dark'] {
+  --status-lightning-light: ;
+  --status-lightning-dark: initial;
+  color-scheme: dark;
+  --status-background: #10121a;
+  --status-surface: #191d29;
+  --status-subtle: #212635;
+  --status-hover: #2b3143;
+  --status-ink: #ecedf6;
+  --status-muted: #b1bbcf;
+  --status-faint: #9ca7bf;
+  --status-line: #2c3345;
+  --status-primary: #aca6ff;
+  --status-success: #60dbb2;
+  --status-success-soft: #16372f;
+  --status-warning: #ffcd7a;
+  --status-warning-soft: #3b3024;
+  --status-danger: #ff9caa;
+  --status-danger-soft: #452635;
+  --status-series: #938bff;
+  --status-positive: #3cc39b;
+  --status-negative: #ff8694;
+  --status-inactive: #65718b;
+  --status-shadow: none;
+}
+
+.status-mirror-page *,
+.status-mirror-page *::before,
+.status-mirror-page *::after {
+  box-sizing: border-box;
+}
+
+.status-mirror-page h1,
+.status-mirror-page h2,
+.status-mirror-page h3,
+.status-mirror-page p,
+.status-mirror-page dl,
+.status-mirror-page dd,
+.status-mirror-page dt {
+  margin: 0;
+}
+
+.status-mirror-page p {
+  color: var(--status-muted);
+  line-height: 1.7;
+}
+
+.status-mirror-page h1 {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+
+.status-mirror-page h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+.status-mirror-page svg {
+  flex-shrink: 0;
+}
+
+.status-mirror-page strong {
+  font-weight: 600;
+}
+
+.status-mirror-page .status-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 20px;
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.status-mirror-page .status-head h1,
+.status-mirror-page .card h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.status-mirror-page .status-head p {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-mirror-page .status-head .stale {
+  color: var(--status-warning);
+}
+
+.status-mirror-page .card {
+  min-width: 0;
+  padding: var(--status-pad);
+  border: 1px solid var(--status-line);
+  border-radius: var(--status-panel-radius);
+  background: var(--status-surface);
+  box-shadow: var(--status-shadow);
+}
+
+.status-mirror-page .group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: var(--status-gap);
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.status-mirror-page .group-grid .card {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+}
+
+.status-mirror-page .card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.status-mirror-page .level {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-mirror-page .level-dot,
+.status-mirror-page .swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-mirror-page .level.success {
+  color: var(--status-success);
+  background: var(--status-success-soft);
+}
+
+.status-mirror-page .level.warning {
+  color: var(--status-warning);
+  background: var(--status-warning-soft);
+}
+
+.status-mirror-page .level.danger {
+  color: var(--status-danger);
+  background: var(--status-danger-soft);
+}
+
+.status-mirror-page .level.neutral {
+  color: var(--status-muted);
+  background: var(--status-hover);
+}
+
+.status-mirror-page .load {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+
+.status-mirror-page .load strong {
+  font-size: 32px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-mirror-page .load span {
+  color: var(--status-muted);
+  font-size: 13px;
+}
+
+.status-mirror-page .recovery {
+  margin-left: auto;
+  color: var(--status-warning);
+  font-size: 13px;
+}
+
+.status-mirror-page .meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--status-muted);
+  font-size: 13px;
+}
+
+.status-mirror-page .meter-head strong {
+  color: var(--status-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-mirror-page .track {
+  display: flex;
+  overflow: hidden;
+  height: 6px;
+  margin-top: 7px;
+  border-radius: 99px;
+  background: var(--status-hover);
+}
+
+.status-mirror-page .track span {
+  border-radius: inherit;
+  transition: width 0.4s;
+}
+
+.status-mirror-page .track.segments {
+  gap: 2px;
+}
+
+.status-mirror-page .track.segments span {
+  flex-basis: 0;
+  border-radius: 0;
+}
+
+.status-mirror-page .series {
+  background: var(--status-series);
+}
+
+.status-mirror-page .positive,
+.status-mirror-page .available {
+  background: var(--status-positive);
+}
+
+.status-mirror-page .caution,
+.status-mirror-page .busy {
+  background: var(--status-caution);
+}
+
+.status-mirror-page .negative,
+.status-mirror-page .limited {
+  background: var(--status-negative);
+}
+
+.status-mirror-page .offline {
+  background: var(--status-inactive);
+}
+
+.status-mirror-page .legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--status-muted);
+  font-size: 12px;
+  list-style: none;
+}
+
+.status-mirror-page .legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-mirror-page .meter-note {
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-mirror-page .account-list header span {
+  color: var(--status-muted);
+  font-size: 13px;
+}
+
+.status-mirror-page .account-list ul {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.status-mirror-page .account-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 280px) minmax(0, 1fr);
+  gap: 12px 32px;
+  padding: 16px 0;
+  border-top: 1px solid var(--status-line);
+}
+
+.status-mirror-page .account-list li:first-child {
+  border-top: 0;
+}
+
+.status-mirror-page .account-list li:last-child {
+  padding-bottom: 0;
+}
+
+.status-mirror-page .account-identity > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.status-mirror-page .account-identity strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.status-mirror-page .account-identity p {
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.status-mirror-page .account-quotas {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(180px, 100%), 1fr));
+  gap: 14px 24px;
+}
+
+.status-mirror-page .account-empty {
+  font-size: 13px;
+}
+
+.status-mirror-page .overall-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  font-size: 16px;
+}
+
+.status-mirror-page .overall-state.success > svg {
+  color: var(--status-success);
+}
+
+.status-mirror-page .overall-state.warning > svg {
+  color: var(--status-warning);
+}
+
+.status-mirror-page .overall-state.danger > svg {
+  color: var(--status-danger);
+}
+
+.status-mirror-page .overall dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 20px;
+  margin: 18px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--status-line);
+}
+
+.status-mirror-page .overall,
+.status-mirror-page .account-list {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.status-mirror-page .overall dt {
+  color: var(--status-muted);
+  font-size: 12px;
+}
+
+.status-mirror-page .overall dd {
+  margin: 4px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-mirror-page .message {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  padding: 64px 20px;
+  text-align: center;
+}
+
+.status-mirror-page .status-access-card {
+  align-items: center;
+}
+
+.status-mirror-page .status-access-form {
+  display: grid;
+  width: min(360px, 100%);
+  gap: 8px;
+  text-align: left;
+}
+
+.status-mirror-page .status-access-form label {
+  color: var(--status-muted);
+  font-size: 13px;
+}
+
+.status-mirror-page .status-access-form input {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 1px solid var(--status-line);
+  border-radius: var(--status-radius);
+  color: var(--status-ink);
+  background: var(--status-surface);
+}
+
+.status-mirror-page .status-access-form button {
+  min-height: 38px;
+  margin-top: 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--status-primary);
+  border-radius: var(--status-radius);
+  color: #fff;
+  background: var(--status-primary);
+}
+
+.status-mirror-page .status-access-form button:disabled {
+  cursor: not-allowed;
+}
+
+.status-mirror-page .status-access-error {
+  color: var(--status-danger);
+  font-size: 13px;
+}
+
+.status-mirror-page .message svg {
+  color: var(--status-faint);
+}
+
+.status-mirror-page footer {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+}
+
+.status-mirror-page footer p {
+  font-size: 12px;
+}
+
+@media (max-width: 640px) {
+  .status-mirror-page {
+    padding-top: 24px;
+  }
+
+  .status-mirror-page .overall dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .status-mirror-page .account-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-mirror-page .track span {
+    transition: none;
+  }
+}

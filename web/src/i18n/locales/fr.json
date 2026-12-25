@@ -7907,6 +7907,20 @@
     "No retention rules configured": "Aucune règle de conservation configurée",
     "Only matching API token requests are retained on the server": "Seules les requêtes correspondant aux règles sont conservées sur le serveur",
     "Retention period (days)": "Durée de conservation (jours)",
-    "Update rule": "Modifier la règle"
+    "Update rule": "Modifier la règle",
+    "Performance Showcase": "Performances",
+    "Group success, first-token latency, and cache hit rates.": "Taux de réussite, latence du premier jeton et taux de cache par groupe.",
+    "Require login to view performance": "Connexion requise pour consulter les performances",
+    "Visitors must authenticate before accessing performance metrics.": "Les visiteurs doivent se connecter pour consulter les indicateurs de performance.",
+    "Performance metrics by group over the selected period.": "Indicateurs de performance par groupe sur la période sélectionnée.",
+    "Last hour": "Dernière heure",
+    "Last 6 hours": "6 dernières heures",
+    "Last 24 hours": "24 dernières heures",
+    "Performance by group": "Performances par groupe",
+    "Cache hit rate": "Taux de réussite du cache",
+    "Unable to load performance data": "Impossible de charger les données de performance",
+    "No group performance data for this period": "Aucune donnée de performance par groupe pour cette période",
+    "Metrics": "Indicateurs",
+    "Select metrics": "Sélectionner les indicateurs"
   }
 }
