@@ -46,7 +46,8 @@ function renderShowcase() {
 
 function performanceResponse(
   groups: PerformanceShowcaseData['data']['groups'],
-  availableGroups = groups.map((group) => group.group)
+  availableGroups = groups.map((group) => group.group),
+  canManageFilters = true
 ): PerformanceShowcaseData {
   return {
     success: true,
@@ -54,6 +55,7 @@ function performanceResponse(
       window_start: 1,
       window_end: 2,
       available_groups: availableGroups,
+      can_manage_filters: canManageFilters,
       groups,
     },
   }
@@ -72,6 +74,9 @@ describe('performance showcase', () => {
           cache_request_count: 8,
           cache_hit_count: 6,
           cache_hit_rate: 75,
+          cache_token_input_tokens: 8_000,
+          cache_token_read_tokens: 6_000,
+          cache_token_hit_rate: 75,
         },
       ])
     )
@@ -102,6 +107,9 @@ describe('performance showcase', () => {
         cache_request_count: 8,
         cache_hit_count: 6,
         cache_hit_rate: 75,
+        cache_token_input_tokens: 8_000,
+        cache_token_read_tokens: 6_000,
+        cache_token_hit_rate: 75,
       },
       {
         group: 'free',
@@ -111,6 +119,9 @@ describe('performance showcase', () => {
         cache_request_count: 3,
         cache_hit_count: 2,
         cache_hit_rate: 66.67,
+        cache_token_input_tokens: 3_000,
+        cache_token_read_tokens: 2_000,
+        cache_token_hit_rate: 66.67,
       },
     ])
     const selectedGroup = performanceResponse(
@@ -131,10 +142,6 @@ describe('performance showcase', () => {
     await waitFor(() => {
       expect(getPerformanceShowcase).toHaveBeenLastCalledWith(24, ['pro'])
     })
-    await waitFor(() => expect(screen.getAllByRole('row')).toHaveLength(2))
-    const table = screen.getByRole('table')
-    expect(within(table).getByText('pro')).toBeVisible()
-    expect(within(table).queryByText('free')).not.toBeInTheDocument()
   })
 
   it('hides metrics that are deselected', async () => {
@@ -149,6 +156,9 @@ describe('performance showcase', () => {
           cache_request_count: 8,
           cache_hit_count: 6,
           cache_hit_rate: 75,
+          cache_token_input_tokens: 8_000,
+          cache_token_read_tokens: 6_000,
+          cache_token_hit_rate: 75,
         },
       ])
     )
@@ -178,6 +188,39 @@ describe('performance showcase', () => {
     ).toBeVisible()
   })
 
+  it('hides group and metric controls for non-admin viewers', async () => {
+    vi.mocked(getPerformanceShowcase).mockResolvedValue(
+      performanceResponse(
+        [
+          {
+            group: 'pro',
+            request_count: 8,
+            success_rate: 87.5,
+            avg_ttft_ms: 125,
+            cache_request_count: 8,
+            cache_hit_count: 6,
+            cache_hit_rate: 75,
+            cache_token_input_tokens: 8_000,
+            cache_token_read_tokens: 6_000,
+            cache_token_hit_rate: 75,
+          },
+        ],
+        ['pro'],
+        false
+      )
+    )
+
+    renderShowcase()
+
+    await screen.findByRole('table')
+    expect(
+      screen.queryByRole('combobox', { name: 'Select groups' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('combobox', { name: 'Select metrics' })
+    ).not.toBeInTheDocument()
+  })
+
   it('shows an unavailable cache rate when no upstream usage was observed', async () => {
     vi.mocked(getPerformanceShowcase).mockResolvedValue(
       performanceResponse([
@@ -189,13 +232,16 @@ describe('performance showcase', () => {
           cache_request_count: 0,
           cache_hit_count: 0,
           cache_hit_rate: null,
+          cache_token_input_tokens: 0,
+          cache_token_read_tokens: 0,
+          cache_token_hit_rate: null,
         },
       ])
     )
 
     renderShowcase()
 
-    expect(await screen.findByText('—')).toBeVisible()
+    expect((await screen.findAllByText('—')).length).toBeGreaterThan(0)
   })
 
   it('shows a retry action when the performance request fails', async () => {

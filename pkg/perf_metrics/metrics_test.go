@@ -195,11 +195,13 @@ func TestRecordRelayResultCarriesCacheObservation(t *testing.T) {
 	hotBuckets.Clear()
 	t.Cleanup(func() { hotBuckets.Clear() })
 	info := &relaycommon.RelayInfo{
-		OriginModelName:          "chat-model",
-		UsingGroup:               "vip",
-		StartTime:                time.Now().Add(-time.Second),
-		PerformanceCacheObserved: true,
-		PerformanceCacheHit:      true,
+		OriginModelName:             "chat-model",
+		UsingGroup:                  "vip",
+		StartTime:                   time.Now().Add(-time.Second),
+		PerformanceCacheObserved:    true,
+		PerformanceCacheHit:         true,
+		PerformanceCacheInputTokens: 899,
+		PerformanceCacheReadTokens:  821,
 	}
 
 	RecordRelayResult(context.Background(), info, nil)
@@ -208,6 +210,8 @@ func TestRecordRelayResultCarriesCacheObservation(t *testing.T) {
 	assert.Equal(t, int64(1), got.requestCount)
 	assert.Equal(t, int64(1), got.cacheRequestCount)
 	assert.Equal(t, int64(1), got.cacheHitCount)
+	assert.Equal(t, int64(899), got.cacheTokenInputTokens)
+	assert.Equal(t, int64(821), got.cacheTokenReadTokens)
 }
 
 func mergedHotBuckets() map[bucketKey]counters {

@@ -37,6 +37,7 @@ const PERFORMANCE_METRIC_IDS = [
   'success-rate',
   'ttft',
   'cache-hit-rate',
+  'cache-token-hit-rate',
 ] as const
 
 type PerformanceMetricId = (typeof PERFORMANCE_METRIC_IDS)[number]
@@ -79,6 +80,7 @@ export function PerformanceShowcase() {
       [],
     [metricsQuery.data]
   )
+  const canManageFilters = metricsQuery.data?.data.can_manage_filters === true
 
   const visibleGroups = useMemo(() => {
     if (selectedGroups === null) return groups
@@ -126,11 +128,19 @@ export function PerformanceShowcase() {
       },
       {
         id: 'cache-hit-rate',
-        header: t('Cache hit rate'),
+        header: t('Request cache hit rate'),
         className: tableStyles.compactHeaderCellRight,
         cellClassName: tableStyles.compactNumericCell,
         cell: (group: PerformanceShowcaseGroup) =>
           formatCacheHitRate(group, locale),
+      },
+      {
+        id: 'cache-token-hit-rate',
+        header: t('Token cache hit rate'),
+        className: tableStyles.compactHeaderCellRight,
+        cellClassName: tableStyles.compactNumericCell,
+        cell: (group: PerformanceShowcaseGroup) =>
+          formatCacheTokenHitRate(group, locale),
       },
     ]
     const selected = new Set(selectedMetrics)
@@ -152,7 +162,11 @@ export function PerformanceShowcase() {
               {t('Performance metrics by group over the selected period.')}
             </p>
           </div>
-          <div className='grid gap-3 sm:grid-cols-3'>
+          <div
+            className={
+              canManageFilters ? 'grid gap-3 sm:grid-cols-3' : 'grid gap-3'
+            }
+          >
             <div className='grid gap-1.5'>
               <label
                 htmlFor='performance-showcase-range'
@@ -181,21 +195,23 @@ export function PerformanceShowcase() {
                 </SelectContent>
               </Select>
             </div>
-            <PerformanceShowcaseFilters
-              availableGroups={responseAvailableGroups}
-              selectedGroups={selectedGroups ?? responseAvailableGroups}
-              onGroupsChange={setSelectedGroups}
-              selectedMetrics={selectedMetrics}
-              onMetricsChange={(values) =>
-                setSelectedMetrics(
-                  values.filter((value): value is PerformanceMetricId =>
-                    PERFORMANCE_METRIC_IDS.includes(
-                      value as PerformanceMetricId
+            {canManageFilters && (
+              <PerformanceShowcaseFilters
+                availableGroups={responseAvailableGroups}
+                selectedGroups={selectedGroups ?? responseAvailableGroups}
+                onGroupsChange={setSelectedGroups}
+                selectedMetrics={selectedMetrics}
+                onMetricsChange={(values) =>
+                  setSelectedMetrics(
+                    values.filter((value): value is PerformanceMetricId =>
+                      PERFORMANCE_METRIC_IDS.includes(
+                        value as PerformanceMetricId
+                      )
                     )
                   )
-                )
-              }
-            />
+                }
+              />
+            )}
           </div>
         </header>
 
@@ -235,6 +251,11 @@ export function PerformanceShowcase() {
                   'Hit criteria: If cached tokens exist in usage, it counts as a hit.'
                 )}
               </p>
+              <p className='text-muted-foreground mt-1 text-xs'>
+                {t(
+                  'Token hit rate denominator: OpenAI uses input tokens. Claude uses input plus cache reads and cache writes.'
+                )}
+              </p>
             </section>
           ))}
       </PageTransition>
@@ -250,4 +271,17 @@ function formatCacheHitRate(
     return '—'
   }
   return `${formatNumber(group.cache_hit_count, locale)} / ${formatNumber(group.cache_request_count, locale)} (${formatUptimePct(group.cache_hit_rate)})`
+}
+
+function formatCacheTokenHitRate(
+  group: PerformanceShowcaseGroup,
+  locale?: string
+): string {
+  if (
+    group.cache_token_hit_rate == null ||
+    group.cache_token_input_tokens <= 0
+  ) {
+    return '—'
+  }
+  return `${formatNumber(group.cache_token_read_tokens, locale)} / ${formatNumber(group.cache_token_input_tokens, locale)} (${formatUptimePct(group.cache_token_hit_rate)})`
 }

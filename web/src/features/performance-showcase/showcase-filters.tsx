@@ -14,7 +14,8 @@ const METRIC_OPTIONS: Option[] = [
   { value: 'requests', label: 'Requests' },
   { value: 'success-rate', label: 'Success rate' },
   { value: 'ttft', label: 'Average TTFT' },
-  { value: 'cache-hit-rate', label: 'Cache hit rate' },
+  { value: 'cache-hit-rate', label: 'Request cache hit rate' },
+  { value: 'cache-token-hit-rate', label: 'Token cache hit rate' },
 ]
 
 export function PerformanceShowcaseFilters(props: Props) {

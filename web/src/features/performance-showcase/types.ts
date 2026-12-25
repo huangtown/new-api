@@ -6,6 +6,9 @@ export type PerformanceShowcaseGroup = {
   cache_request_count: number
   cache_hit_count: number
   cache_hit_rate: number | null
+  cache_token_input_tokens: number
+  cache_token_read_tokens: number
+  cache_token_hit_rate: number | null
 }
 
 export type PerformanceShowcaseData = {
@@ -15,6 +18,7 @@ export type PerformanceShowcaseData = {
     window_start: number
     window_end: number
     available_groups: string[]
+    can_manage_filters: boolean
     groups: PerformanceShowcaseGroup[]
   }
 }

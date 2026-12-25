@@ -38,18 +38,20 @@ func flushCompletedBuckets() {
 		}
 
 		err := model.UpsertPerfMetric(&model.PerfMetric{
-			ModelName:         k.model,
-			Group:             k.group,
-			BucketTs:          k.bucketTs,
-			RequestCount:      drained.requestCount,
-			SuccessCount:      drained.successCount,
-			TotalLatencyMs:    drained.totalLatencyMs,
-			TtftSumMs:         drained.ttftSumMs,
-			TtftCount:         drained.ttftCount,
-			OutputTokens:      drained.outputTokens,
-			GenerationMs:      drained.generationMs,
-			CacheRequestCount: drained.cacheRequestCount,
-			CacheHitCount:     drained.cacheHitCount,
+			ModelName:             k.model,
+			Group:                 k.group,
+			BucketTs:              k.bucketTs,
+			RequestCount:          drained.requestCount,
+			SuccessCount:          drained.successCount,
+			TotalLatencyMs:        drained.totalLatencyMs,
+			TtftSumMs:             drained.ttftSumMs,
+			TtftCount:             drained.ttftCount,
+			OutputTokens:          drained.outputTokens,
+			GenerationMs:          drained.generationMs,
+			CacheRequestCount:     drained.cacheRequestCount,
+			CacheHitCount:         drained.cacheHitCount,
+			CacheTokenInputTokens: drained.cacheTokenInputTokens,
+			CacheTokenReadTokens:  drained.cacheTokenReadTokens,
 		})
 		if err != nil {
 			bucket.addCounters(drained)
@@ -80,15 +82,17 @@ func cleanupExpiredMetrics(retentionDays int) {
 
 func redisCounters(values map[string]string) counters {
 	return counters{
-		requestCount:      parseRedisInt(values["req"]),
-		successCount:      parseRedisInt(values["ok"]),
-		totalLatencyMs:    parseRedisInt(values["lat"]),
-		ttftSumMs:         parseRedisInt(values["ttft"]),
-		ttftCount:         parseRedisInt(values["ttft_n"]),
-		outputTokens:      parseRedisInt(values["out"]),
-		generationMs:      parseRedisInt(values["gen_ms"]),
-		cacheRequestCount: parseRedisInt(values["cache_req"]),
-		cacheHitCount:     parseRedisInt(values["cache_hit"]),
+		requestCount:          parseRedisInt(values["req"]),
+		successCount:          parseRedisInt(values["ok"]),
+		totalLatencyMs:        parseRedisInt(values["lat"]),
+		ttftSumMs:             parseRedisInt(values["ttft"]),
+		ttftCount:             parseRedisInt(values["ttft_n"]),
+		outputTokens:          parseRedisInt(values["out"]),
+		generationMs:          parseRedisInt(values["gen_ms"]),
+		cacheRequestCount:     parseRedisInt(values["cache_req"]),
+		cacheHitCount:         parseRedisInt(values["cache_hit"]),
+		cacheTokenInputTokens: parseRedisInt(values["cache_input"]),
+		cacheTokenReadTokens:  parseRedisInt(values["cache_read"]),
 	}
 }
 

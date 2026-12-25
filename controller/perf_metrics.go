@@ -41,26 +41,28 @@ func GetPerformanceShowcase(c *gin.Context) {
 		}
 	}
 
-	allowedGroups := usablePerfMetricGroups(c)
+	allowedGroups, canManageFilters := performanceShowcaseGroups(c)
 	slices.Sort(allowedGroups)
 	selectedGroups := allowedGroups
-	if rawGroups, present := c.Request.URL.Query()["group"]; present {
-		allowed := make(map[string]struct{}, len(allowedGroups))
-		for _, group := range allowedGroups {
-			allowed[group] = struct{}{}
-		}
-		selectedGroups = make([]string, 0, len(rawGroups))
-		seen := make(map[string]struct{}, len(rawGroups))
-		for _, rawGroup := range rawGroups {
-			group := strings.TrimSpace(rawGroup)
-			if _, ok := allowed[group]; !ok {
-				continue
+	if canManageFilters {
+		if rawGroups, present := c.Request.URL.Query()["group"]; present {
+			allowed := make(map[string]struct{}, len(allowedGroups))
+			for _, group := range allowedGroups {
+				allowed[group] = struct{}{}
 			}
-			if _, ok := seen[group]; ok {
-				continue
+			selectedGroups = make([]string, 0, len(rawGroups))
+			seen := make(map[string]struct{}, len(rawGroups))
+			for _, rawGroup := range rawGroups {
+				group := strings.TrimSpace(rawGroup)
+				if _, ok := allowed[group]; !ok {
+					continue
+				}
+				if _, ok := seen[group]; ok {
+					continue
+				}
+				seen[group] = struct{}{}
+				selectedGroups = append(selectedGroups, group)
 			}
-			seen[group] = struct{}{}
-			selectedGroups = append(selectedGroups, group)
 		}
 	}
 
@@ -70,11 +72,19 @@ func GetPerformanceShowcase(c *gin.Context) {
 		return
 	}
 	result.AvailableGroups = allowedGroups
+	result.CanManageFilters = canManageFilters
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    result,
 	})
+}
+
+func performanceShowcaseGroups(c *gin.Context) ([]string, bool) {
+	if c.GetInt("role") >= common.RoleAdminUser {
+		return append(lo.Keys(ratio_setting.GetGroupRatioCopy()), "auto"), true
+	}
+	return usablePerfMetricGroups(c), false
 }
 
 func GetDashboardPerfMetricsSummary(c *gin.Context) {

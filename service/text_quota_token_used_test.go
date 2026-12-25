@@ -295,6 +295,37 @@ func TestTokenUsedSaturatesInsteadOfWrapping(t *testing.T) {
 	assert.Equal(t, math.MaxInt32, summary.TokenUsed)
 }
 
+func TestPerformanceCacheTokenSignalsUseProtocolDenominators(t *testing.T) {
+	openAI := &dto.Usage{
+		PromptTokens:        899,
+		PromptTokensDetails: dto.InputTokenDetails{CachedTokens: 821},
+	}
+	input, cached := performanceCacheTokenSignals(nil, openAI, 821, 0)
+	assert.Equal(t, int64(899), input)
+	assert.Equal(t, int64(821), cached)
+
+	claude := effectiveBillingUsage(claudeUpstreamUsage(&dto.ClaudeUsage{
+		InputTokens:              100,
+		CacheReadInputTokens:     30,
+		CacheCreationInputTokens: 20,
+	}))
+	input, cached = performanceCacheTokenSignals(&relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude}, claude, 30, 0)
+	assert.Equal(t, int64(150), input)
+	assert.Equal(t, int64(30), cached)
+
+	rawClaude := &dto.Usage{
+		PromptTokens:  100,
+		UsageSemantic: dto.BillingUsageSemanticAnthropic,
+		PromptTokensDetails: dto.InputTokenDetails{
+			CachedTokens:         30,
+			CachedCreationTokens: 20,
+		},
+	}
+	input, cached = performanceCacheTokenSignals(&relaycommon.RelayInfo{RelayFormat: types.RelayFormatClaude}, rawClaude, 30, 0)
+	assert.Equal(t, int64(150), input)
+	assert.Equal(t, int64(30), cached)
+}
+
 // The cases above stop at the summary. This one runs the real settlement and
 // logging path down to the hourly aggregation row the dashboard reads and the
 // consume log TPM reads, and checks the statistic and the charge independently:
@@ -371,6 +402,8 @@ func TestPostTextConsumeQuotaRecordsCacheAwareTokenUsed(t *testing.T) {
 			PostTextConsumeQuota(ctx, info, tc.usage, nil)
 			assert.True(t, info.PerformanceCacheObserved)
 			assert.True(t, info.PerformanceCacheHit)
+			assert.Greater(t, info.PerformanceCacheInputTokens, int64(0))
+			assert.Greater(t, info.PerformanceCacheReadTokens, int64(0))
 			model.SaveQuotaDataCache()
 
 			var row model.QuotaData

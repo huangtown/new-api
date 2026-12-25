@@ -192,6 +192,26 @@ func modelSquareData[T any](t *testing.T, handler gin.HandlerFunc, path, userGro
 	return response.Data
 }
 
+func modelSquareDataWithRole[T any](t *testing.T, handler gin.HandlerFunc, path, userGroup string, role int) T {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, path, nil)
+	ctx.Set("role", role)
+	if userGroup != "" {
+		common.SetContextKey(ctx, constant.ContextKeyUserGroup, userGroup)
+	}
+	handler(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response struct {
+		Success bool `json:"success"`
+		Data    T    `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	return response.Data
+}
+
 func TestModelSquareGroupVisibility(t *testing.T) {
 	originalGroups := setting.UserUsableGroups2JSONString()
 	originalRatios := ratio_setting.GroupRatio2JSONString()
@@ -281,6 +301,7 @@ func TestPerformanceShowcaseFiltersGroupsForEachUser(t *testing.T) {
 
 	guest := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase", "")
 	require.Len(t, guest.Groups, 1)
+	assert.False(t, guest.CanManageFilters)
 	assert.Equal(t, "default", guest.Groups[0].Group)
 	assert.Equal(t, 50.0, guest.Groups[0].SuccessRate)
 	assert.Equal(t, int64(150), guest.Groups[0].AvgTtftMs)
@@ -291,13 +312,14 @@ func TestPerformanceShowcaseFiltersGroupsForEachUser(t *testing.T) {
 	require.Len(t, member.Groups, 2)
 	assert.Equal(t, []string{"default", "internal"}, []string{member.Groups[0].Group, member.Groups[1].Group})
 	selected := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=internal", "internal")
-	require.Len(t, selected.Groups, 1)
-	assert.Equal(t, "internal", selected.Groups[0].Group)
+	require.Len(t, selected.Groups, 2)
 	filteredUnauthorized := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=internal", "")
-	assert.Empty(t, filteredUnauthorized.Groups)
-	filteredSelection := modelSquareData[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=unknown&group=default", "internal")
-	require.Len(t, filteredSelection.Groups, 1)
-	assert.Equal(t, "default", filteredSelection.Groups[0].Group)
+	require.Len(t, filteredUnauthorized.Groups, 1)
+	assert.Equal(t, "default", filteredUnauthorized.Groups[0].Group)
+	admin := modelSquareDataWithRole[perfmetrics.GroupSummaryResult](t, GetPerformanceShowcase, "/api/performance-showcase?group=internal", "", common.RoleAdminUser)
+	require.Len(t, admin.Groups, 1)
+	assert.True(t, admin.CanManageFilters)
+	assert.Equal(t, "internal", admin.Groups[0].Group)
 }
 
 func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {

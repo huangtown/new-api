@@ -488,7 +488,14 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if originUsage != nil {
 		relayInfo.PerformanceCacheObserved = true
-		relayInfo.PerformanceCacheHit, _, _ = usageCacheSignals(billingUsage)
+		cacheHit, cachedTokens, promptCacheHitTokens := usageCacheSignals(billingUsage)
+		relayInfo.PerformanceCacheHit = cacheHit
+		relayInfo.PerformanceCacheInputTokens, relayInfo.PerformanceCacheReadTokens = performanceCacheTokenSignals(
+			relayInfo,
+			billingUsage,
+			cachedTokens,
+			promptCacheHitTokens,
+		)
 		ObserveChannelAffinityUsageCacheByRelayFormat(ctx, billingUsage, relayInfo.GetFinalRequestRelayFormat())
 	}
 
@@ -653,4 +660,27 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Other:                   other,
 	})
 	relayInfo.PerformanceOutputTokens = int64(summary.CompletionTokens)
+}
+
+func performanceCacheTokenSignals(relayInfo *relaycommon.RelayInfo, usage *dto.Usage, cachedTokens, promptCacheHitTokens int64) (inputTokens, cacheReadTokens int64) {
+	if usage == nil {
+		return 0, 0
+	}
+	cacheReadTokens = cachedTokens
+	if cacheReadTokens <= 0 {
+		cacheReadTokens = promptCacheHitTokens
+	}
+	cacheWriteTokens := int64(usage.PromptTokensDetails.CacheCreationTokensTotal())
+	inputTokens = int64(usage.InputTokens)
+	if inputTokens <= 0 {
+		inputTokens = int64(usage.PromptTokens)
+	}
+	if usageSemanticFromUsage(relayInfo, usage) == dto.BillingUsageSemanticAnthropic &&
+		(usage.UsageSource != dto.BillingUsageSourceClaudeMessages || usage.InputTokens <= 0) {
+		inputTokens += cacheReadTokens + cacheWriteTokens
+	}
+	if inputTokens <= 0 || cacheReadTokens < 0 {
+		return 0, 0
+	}
+	return inputTokens, cacheReadTokens
 }

@@ -39,6 +39,8 @@ export const STATIC_I18N_KEYS = [
 'Last 6 hours',
 'Last 24 hours',
 'Last 7 days',
+  'Request cache hit rate',
+  'Token cache hit rate',
   'Generic / Gemini',
   'GPT',
   'Cache reads',

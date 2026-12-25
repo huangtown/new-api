@@ -239,6 +239,8 @@ type RelayInfo struct {
 	PerformanceOutputTokens      int64
 	PerformanceCacheObserved     bool
 	PerformanceCacheHit          bool
+	PerformanceCacheInputTokens  int64
+	PerformanceCacheReadTokens   int64
 	PerformanceBusinessRejection bool
 
 	// convOptions caches the converter settings snapshot (see ConvOptions).

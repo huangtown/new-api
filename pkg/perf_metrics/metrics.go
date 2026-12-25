@@ -58,16 +58,18 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		generationMs = latencyMs
 	}
 	Record(Sample{
-		Model:         info.OriginModelName,
-		Group:         info.UsingGroup,
-		LatencyMs:     latencyMs,
-		TtftMs:        ttftMs,
-		HasTtft:       hasTtft,
-		Success:       outcome == OutcomeSuccess,
-		CacheObserved: info.PerformanceCacheObserved,
-		CacheHit:      info.PerformanceCacheHit,
-		OutputTokens:  info.PerformanceOutputTokens,
-		GenerationMs:  generationMs,
+		Model:            info.OriginModelName,
+		Group:            info.UsingGroup,
+		LatencyMs:        latencyMs,
+		TtftMs:           ttftMs,
+		HasTtft:          hasTtft,
+		Success:          outcome == OutcomeSuccess,
+		CacheObserved:    info.PerformanceCacheObserved,
+		CacheHit:         info.PerformanceCacheHit,
+		CacheInputTokens: info.PerformanceCacheInputTokens,
+		CacheReadTokens:  info.PerformanceCacheReadTokens,
+		OutputTokens:     info.PerformanceOutputTokens,
+		GenerationMs:     generationMs,
 	})
 }
 
@@ -229,6 +231,8 @@ func QueryGroupSummary(hours int, groups []string) (GroupSummaryResult, error) {
 		current.ttftCount += row.TtftCount
 		current.cacheRequestCount += row.CacheRequestCount
 		current.cacheHitCount += row.CacheHitCount
+		current.cacheTokenInputTokens += row.CacheTokenInputTokens
+		current.cacheTokenReadTokens += row.CacheTokenReadTokens
 		totals[row.GroupName] = current
 	}
 
@@ -268,14 +272,22 @@ func QueryGroupSummary(hours int, groups []string) (GroupSummaryResult, error) {
 			rate := math.Round(float64(total.cacheHitCount)/float64(total.cacheRequestCount)*10000) / 100
 			cacheHitRate = &rate
 		}
+		var cacheTokenHitRate *float64
+		if total.cacheTokenInputTokens > 0 {
+			rate := math.Round(float64(total.cacheTokenReadTokens)/float64(total.cacheTokenInputTokens)*10000) / 100
+			cacheTokenHitRate = &rate
+		}
 		result.Groups = append(result.Groups, GroupSummary{
-			Group:             group,
-			RequestCount:      total.requestCount,
-			SuccessRate:       math.Round(successRate(total)*100) / 100,
-			AvgTtftMs:         avg(total.ttftSumMs, total.ttftCount),
-			CacheRequestCount: total.cacheRequestCount,
-			CacheHitCount:     total.cacheHitCount,
-			CacheHitRate:      cacheHitRate,
+			Group:                 group,
+			RequestCount:          total.requestCount,
+			SuccessRate:           math.Round(successRate(total)*100) / 100,
+			AvgTtftMs:             avg(total.ttftSumMs, total.ttftCount),
+			CacheRequestCount:     total.cacheRequestCount,
+			CacheHitCount:         total.cacheHitCount,
+			CacheHitRate:          cacheHitRate,
+			CacheTokenInputTokens: total.cacheTokenInputTokens,
+			CacheTokenReadTokens:  total.cacheTokenReadTokens,
+			CacheTokenHitRate:     cacheTokenHitRate,
 		})
 	}
 	return result, nil
@@ -525,6 +537,8 @@ func mergeCounters(merged map[bucketKey]counters, key bucketKey, value counters)
 	current.generationMs += value.generationMs
 	current.cacheRequestCount += value.cacheRequestCount
 	current.cacheHitCount += value.cacheHitCount
+	current.cacheTokenInputTokens += value.cacheTokenInputTokens
+	current.cacheTokenReadTokens += value.cacheTokenReadTokens
 	merged[key] = current
 }
 
@@ -678,6 +692,12 @@ func recordRedis(key bucketKey, sample Sample) {
 		pipe.HIncrBy(ctx, redisKey, "cache_req", 1)
 		if sample.CacheHit {
 			pipe.HIncrBy(ctx, redisKey, "cache_hit", 1)
+		}
+	}
+	if sample.CacheInputTokens > 0 {
+		pipe.HIncrBy(ctx, redisKey, "cache_input", sample.CacheInputTokens)
+		if sample.CacheReadTokens > 0 {
+			pipe.HIncrBy(ctx, redisKey, "cache_read", sample.CacheReadTokens)
 		}
 	}
 	pipe.Expire(ctx, redisKey, time.Hour)

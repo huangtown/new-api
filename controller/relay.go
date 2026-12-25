@@ -233,6 +233,8 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		relayInfo.PerformanceOutputTokens = 0
 		relayInfo.PerformanceCacheObserved = false
 		relayInfo.PerformanceCacheHit = false
+		relayInfo.PerformanceCacheInputTokens = 0
+		relayInfo.PerformanceCacheReadTokens = 0
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		channel, channelErr := getChannel(c, relayInfo, retryParam)
 		if channelErr != nil {
