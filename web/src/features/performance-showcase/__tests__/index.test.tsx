@@ -10,7 +10,10 @@ import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getPerformanceShowcase } from '@/features/performance-showcase/api'
+import {
+  getPerformanceShowcase,
+  updatePerformanceShowcaseVisibility,
+} from '@/features/performance-showcase/api'
 import type { PerformanceShowcaseData } from '@/features/performance-showcase/types'
 
 import { PerformanceShowcase } from '../index'
@@ -21,6 +24,7 @@ vi.mock('@/components/layout', () => ({
 
 vi.mock('@/features/performance-showcase/api', () => ({
   getPerformanceShowcase: vi.fn(),
+  updatePerformanceShowcaseVisibility: vi.fn(),
 }))
 
 let queryClient: QueryClient
@@ -30,6 +34,11 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   vi.mocked(getPerformanceShowcase).mockReset()
+  vi.mocked(updatePerformanceShowcaseVisibility).mockReset()
+  vi.mocked(updatePerformanceShowcaseVisibility).mockResolvedValue({
+    success: true,
+    message: 'Performance display settings saved',
+  })
 })
 
 afterEach(() => {
@@ -55,6 +64,21 @@ function performanceResponse(
       window_start: 1,
       window_end: 2,
       available_groups: availableGroups,
+      visible_groups: availableGroups,
+      available_metrics: [
+        'requests',
+        'success-rate',
+        'ttft',
+        'cache-hit-rate',
+        'cache-token-hit-rate',
+      ],
+      visible_metrics: [
+        'requests',
+        'success-rate',
+        'ttft',
+        'cache-hit-rate',
+        'cache-token-hit-rate',
+      ],
       can_manage_filters: canManageFilters,
       groups,
     },
@@ -86,13 +110,21 @@ describe('performance showcase', () => {
     expect(await screen.findByText('6 / 8 (75.00%)')).toBeVisible()
     expect(screen.getByText('87.50%')).toBeVisible()
     expect(screen.getByText('125ms')).toBeVisible()
-    expect(getPerformanceShowcase).toHaveBeenCalledWith(24, undefined)
+    expect(getPerformanceShowcase).toHaveBeenCalledWith(
+      24,
+      undefined,
+      undefined
+    )
 
     await user.click(screen.getByRole('combobox', { name: 'Time range' }))
     await user.click(await screen.findByRole('option', { name: 'Last hour' }))
 
     await waitFor(() => {
-      expect(getPerformanceShowcase).toHaveBeenLastCalledWith(1, undefined)
+      expect(getPerformanceShowcase).toHaveBeenLastCalledWith(
+        1,
+        undefined,
+        undefined
+      )
     })
   })
 
@@ -232,7 +264,11 @@ describe('performance showcase', () => {
     await user.click(await screen.findByRole('option', { name: 'free' }))
 
     await waitFor(() => {
-      expect(getPerformanceShowcase).toHaveBeenLastCalledWith(24, ['pro'])
+      expect(getPerformanceShowcase).toHaveBeenLastCalledWith(
+        24,
+        ['pro'],
+        undefined
+      )
     })
   })
 
@@ -268,6 +304,35 @@ describe('performance showcase', () => {
       ).not.toBeInTheDocument()
     })
     expect(screen.getByText('Success rate', { selector: 'th' })).toBeVisible()
+  })
+
+  it('renders only the metrics allowed by the saved administrator configuration', async () => {
+    const response = performanceResponse([
+      {
+        group: 'pro',
+        request_count: 8,
+        success_rate: 87.5,
+      },
+    ])
+    response.data.visible_metrics = ['success-rate']
+    vi.mocked(getPerformanceShowcase).mockResolvedValue(response)
+
+    renderShowcase()
+
+    await screen.findByRole('table')
+    expect(screen.getByText('Success rate', { selector: 'th' })).toBeVisible()
+    expect(
+      screen.queryByText('Requests', { selector: 'th' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Average TTFT', { selector: 'th' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Request cache hit rate', { selector: 'th' })
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Token cache hit rate', { selector: 'th' })
+    ).not.toBeInTheDocument()
   })
 
   it('shows an empty state when the selected period has no group metrics', async () => {
@@ -311,6 +376,49 @@ describe('performance showcase', () => {
     expect(
       screen.queryByRole('combobox', { name: 'Select metrics' })
     ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Save display settings' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('lets admins save selected groups and metrics as the shared display configuration', async () => {
+    const user = userEvent.setup()
+    vi.mocked(getPerformanceShowcase).mockResolvedValue(
+      performanceResponse([
+        {
+          group: 'pro',
+          request_count: 8,
+          success_rate: 87.5,
+          avg_ttft_ms: 125,
+          cache_request_count: 8,
+          cache_hit_count: 6,
+          cache_hit_rate: 75,
+          cache_token_input_tokens: 8_000,
+          cache_token_read_tokens: 6_000,
+          cache_token_hit_rate: 75,
+        },
+      ])
+    )
+
+    renderShowcase()
+
+    await screen.findByRole('table')
+    await user.click(
+      screen.getByRole('button', { name: 'Save display settings' })
+    )
+
+    await waitFor(() => {
+      expect(updatePerformanceShowcaseVisibility).toHaveBeenCalledWith(
+        ['pro'],
+        [
+          'requests',
+          'success-rate',
+          'ttft',
+          'cache-hit-rate',
+          'cache-token-hit-rate',
+        ]
+      )
+    })
   })
 
   it('shows an unavailable cache rate when no upstream usage was observed', async () => {

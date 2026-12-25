@@ -51,7 +51,7 @@ func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	model.DB = db
 	model.LOG_DB = db
 
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Option{}, &model.Channel{}, &model.Ability{}, &model.Model{}, &model.Vendor{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -320,6 +320,94 @@ func TestPerformanceShowcaseFiltersGroupsForEachUser(t *testing.T) {
 	require.Len(t, admin.Groups, 1)
 	assert.True(t, admin.CanManageFilters)
 	assert.Equal(t, "internal", admin.Groups[0].Group)
+
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	previousVisibility, hadVisibility := common.OptionMap[performanceShowcaseVisibilityOption]
+	common.OptionMap[performanceShowcaseVisibilityOption] = `{"visible_groups":["internal"],"visible_metrics":["success-rate","ttft"]}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		if hadVisibility {
+			common.OptionMap[performanceShowcaseVisibilityOption] = previousVisibility
+		} else {
+			delete(common.OptionMap, performanceShowcaseVisibilityOption)
+		}
+	})
+	configured := modelSquareData[struct {
+		Groups         []map[string]any `json:"groups"`
+		VisibleMetrics []string         `json:"visible_metrics"`
+	}](t, GetPerformanceShowcase, "/api/performance-showcase", "")
+	require.Len(t, configured.Groups, 0)
+	assert.Equal(t, []string{"success-rate", "ttft"}, configured.VisibleMetrics)
+	adminConfigured := modelSquareDataWithRole[struct {
+		AvailableGroups []string         `json:"available_groups"`
+		VisibleGroups   []string         `json:"visible_groups"`
+		VisibleMetrics  []string         `json:"visible_metrics"`
+		Groups          []map[string]any `json:"groups"`
+	}](t, GetPerformanceShowcase, "/api/performance-showcase", "", common.RoleAdminUser)
+	assert.Equal(t, []string{"auto", "default", "internal"}, adminConfigured.AvailableGroups)
+	assert.Equal(t, []string{"internal"}, adminConfigured.VisibleGroups)
+	assert.Equal(t, []string{"success-rate", "ttft"}, adminConfigured.VisibleMetrics)
+	require.Len(t, adminConfigured.Groups, 1)
+	assert.Equal(t, "internal", adminConfigured.Groups[0]["group"])
+	assert.Contains(t, adminConfigured.Groups[0], "success_rate")
+	assert.Contains(t, adminConfigured.Groups[0], "avg_ttft_ms")
+	assert.NotContains(t, adminConfigured.Groups[0], "request_count")
+	assert.NotContains(t, adminConfigured.Groups[0], "cache_hit_count")
+}
+
+func TestUpdatePerformanceShowcaseVisibilityValidatesAndPersists(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	originalGroups := setting.UserUsableGroups2JSONString()
+	originalRatios := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalRatios))
+	})
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"internal":2}`))
+	common.OptionMapRWMutex.Lock()
+	originalOptionMap := common.OptionMap
+	common.OptionMap = make(map[string]string)
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		common.OptionMap = originalOptionMap
+	})
+
+	body, err := common.Marshal(performanceShowcaseVisibility{
+		Groups:  []string{"internal", "internal"},
+		Metrics: []string{"success-rate", "ttft"},
+	})
+	require.NoError(t, err)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/performance-showcase/visibility", strings.NewReader(string(body)))
+	UpdatePerformanceShowcaseVisibility(ctx)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var saved model.Option
+	require.NoError(t, db.Where("key = ?", performanceShowcaseVisibilityOption).First(&saved).Error)
+	var visibility performanceShowcaseVisibility
+	require.NoError(t, common.Unmarshal([]byte(saved.Value), &visibility))
+	assert.Equal(t, []string{"internal"}, visibility.Groups)
+	assert.Equal(t, []string{"success-rate", "ttft"}, visibility.Metrics)
+
+	invalidBody, err := common.Marshal(performanceShowcaseVisibility{Metrics: []string{"unknown-metric"}})
+	require.NoError(t, err)
+	recorder = httptest.NewRecorder()
+	ctx, _ = gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/performance-showcase/visibility", strings.NewReader(string(invalidBody)))
+	UpdatePerformanceShowcaseVisibility(ctx)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	var unchanged model.Option
+	require.NoError(t, db.Where("key = ?", performanceShowcaseVisibilityOption).First(&unchanged).Error)
+	assert.Equal(t, saved.Value, unchanged.Value)
 }
 
 func TestModelSquareOrderFollowsSavedSetting(t *testing.T) {

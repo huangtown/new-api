@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, HeartPulse } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   StaticDataTable,
@@ -13,6 +14,7 @@ import { GroupBadge } from '@/components/group-badge'
 import { PublicLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
+import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -24,7 +26,10 @@ import {
   formatLatency,
   formatUptimePct,
 } from '@/features/performance-metrics/lib/format'
-import { getPerformanceShowcase } from '@/features/performance-showcase/api'
+import {
+  getPerformanceShowcase,
+  updatePerformanceShowcaseVisibility,
+} from '@/features/performance-showcase/api'
 import {
   PerformanceHealthIndicator,
   PerformanceHealthLegend,
@@ -59,17 +64,22 @@ const PERFORMANCE_WINDOWS = [
 
 export function PerformanceShowcase() {
   const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
   const [hours, setHours] = useState<number>(24)
   const [selectedGroups, setSelectedGroups] = useState<string[] | null>(null)
-  const [selectedMetrics, setSelectedMetrics] = useState<PerformanceMetricId[]>(
-    [...PERFORMANCE_METRIC_IDS]
-  )
+  const [selectedMetrics, setSelectedMetrics] = useState<
+    PerformanceMetricId[] | null
+  >(null)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const metricsQuery = useQuery({
-    queryKey: ['performance-showcase', hours, selectedGroups],
+    queryKey: ['performance-showcase', hours, selectedGroups, selectedMetrics],
     queryFn: async () =>
       requireServerSuccess(
-        await getPerformanceShowcase(hours, selectedGroups ?? undefined)
+        await getPerformanceShowcase(
+          hours,
+          selectedGroups ?? undefined,
+          selectedMetrics ?? undefined
+        )
       ),
     enabled: selectedGroups === null || selectedGroups.length > 0,
     placeholderData: (previousData) => previousData,
@@ -89,6 +99,32 @@ export function PerformanceShowcase() {
     [metricsQuery.data]
   )
   const canManageFilters = metricsQuery.data?.data.can_manage_filters === true
+  const configuredMetrics = useMemo(() => {
+    const values = metricsQuery.data?.data.visible_metrics ?? []
+    return values.filter((value): value is PerformanceMetricId =>
+      PERFORMANCE_METRIC_IDS.includes(value as PerformanceMetricId)
+    )
+  }, [metricsQuery.data])
+
+  const effectiveSelectedMetrics = selectedMetrics ?? configuredMetrics
+
+  const saveVisibility = useMutation({
+    mutationFn: async () =>
+      requireServerSuccess(
+        await updatePerformanceShowcaseVisibility(
+          selectedGroups ?? metricsQuery.data?.data.visible_groups ?? [],
+          effectiveSelectedMetrics
+        )
+      ),
+    onSuccess: async () => {
+      setSelectedGroups(null)
+      setSelectedMetrics(null)
+      await queryClient.invalidateQueries({
+        queryKey: ['performance-showcase'],
+      })
+      toast.success(t('Performance display settings saved'))
+    },
+  })
 
   const visibleGroups = useMemo(() => {
     if (selectedGroups === null) return groups
@@ -126,7 +162,7 @@ export function PerformanceShowcase() {
         cell: (group: PerformanceShowcaseGroup) => (
           <PerformanceHealthIndicator
             status={getPercentageHealthStatus(group.success_rate)}
-            value={formatUptimePct(group.success_rate)}
+            value={formatUptimePct(group.success_rate ?? Number.NaN)}
           />
         ),
       },
@@ -138,7 +174,7 @@ export function PerformanceShowcase() {
         cell: (group: PerformanceShowcaseGroup) => (
           <PerformanceHealthIndicator
             status={getTtftHealthStatus(group.avg_ttft_ms)}
-            value={formatLatency(group.avg_ttft_ms)}
+            value={formatLatency(group.avg_ttft_ms ?? 0)}
           />
         ),
       },
@@ -167,12 +203,12 @@ export function PerformanceShowcase() {
         ),
       },
     ]
-    const selected = new Set(selectedMetrics)
+    const selected = new Set(effectiveSelectedMetrics)
     return allColumns.filter(
       (column) =>
         column.id === 'group' || selected.has(column.id as PerformanceMetricId)
     )
-  }, [locale, selectedMetrics, t])
+  }, [effectiveSelectedMetrics, locale, t])
 
   return (
     <PublicLayout showMainContainer={false}>
@@ -222,9 +258,11 @@ export function PerformanceShowcase() {
             {canManageFilters && (
               <PerformanceShowcaseFilters
                 availableGroups={responseAvailableGroups}
-                selectedGroups={selectedGroups ?? responseAvailableGroups}
+                selectedGroups={
+                  selectedGroups ?? metricsQuery.data?.data.visible_groups ?? []
+                }
                 onGroupsChange={setSelectedGroups}
-                selectedMetrics={selectedMetrics}
+                selectedMetrics={effectiveSelectedMetrics}
                 onMetricsChange={(values) =>
                   setSelectedMetrics(
                     values.filter((value): value is PerformanceMetricId =>
@@ -237,6 +275,17 @@ export function PerformanceShowcase() {
               />
             )}
           </div>
+          {canManageFilters && (
+            <div className='flex justify-end'>
+              <Button
+                type='button'
+                disabled={saveVisibility.isPending}
+                onClick={() => saveVisibility.mutate()}
+              >
+                {t('Save display settings')}
+              </Button>
+            </div>
+          )}
         </header>
 
         {isLoading && <LoadingState />}
@@ -297,7 +346,12 @@ function formatCacheHitRate(
   group: PerformanceShowcaseGroup,
   locale?: string
 ): string {
-  if (group.cache_hit_rate == null || group.cache_request_count <= 0) {
+  if (
+    group.cache_hit_rate == null ||
+    group.cache_request_count == null ||
+    group.cache_hit_count == null ||
+    group.cache_request_count <= 0
+  ) {
     return '—'
   }
   return `${formatNumber(group.cache_hit_count, locale)} / ${formatNumber(group.cache_request_count, locale)} (${formatUptimePct(group.cache_hit_rate)})`
@@ -309,6 +363,8 @@ function formatCacheTokenHitRate(
 ): string {
   if (
     group.cache_token_hit_rate == null ||
+    group.cache_token_input_tokens == null ||
+    group.cache_token_read_tokens == null ||
     group.cache_token_input_tokens <= 0
   ) {
     return '—'
