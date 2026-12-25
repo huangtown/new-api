@@ -1911,6 +1911,8 @@ func TestPostTextConsumeQuotaLogsMissingUsageAsStructuredContent(t *testing.T) {
 	}
 
 	PostTextConsumeQuota(ctx, info, &dto.Usage{}, nil)
+	assert.True(t, info.PerformanceCacheObserved)
+	assert.False(t, info.PerformanceCacheHit)
 
 	log := getLastLog(t)
 	require.NotNil(t, log)

@@ -243,6 +243,14 @@ func TestHeaderNavModulePublicOrUserAuthRequiresLoginForLegacyDisabledModule(t *
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
+func TestHeaderNavModulePublicOrUserAuthRequiresLoginForPerformanceSetting(t *testing.T) {
+	withHeaderNavModules(t, `{"performance":{"enabled":true,"requireAuth":true}}`)
+
+	recorder := performHeaderNavRequest(t, HeaderNavModulePublicOrUserAuth("performance"), false)
+
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+}
+
 func TestHeaderNavPublicRouteRejectsExpiredInternalAccessToken(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	withHeaderNavModules(t, "")

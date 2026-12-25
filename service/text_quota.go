@@ -487,6 +487,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		extraContent = append(extraContent, common.NewMessage("Upstream returned no usage"))
 	}
 	if originUsage != nil {
+		relayInfo.PerformanceCacheObserved = true
+		relayInfo.PerformanceCacheHit, _, _ = usageCacheSignals(billingUsage)
 		ObserveChannelAffinityUsageCacheByRelayFormat(ctx, billingUsage, relayInfo.GetFinalRequestRelayFormat())
 	}
 

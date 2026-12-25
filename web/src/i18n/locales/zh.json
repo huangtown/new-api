@@ -7907,6 +7907,20 @@
     "No retention rules configured": "尚未配置留存规则",
     "Only matching API token requests are retained on the server": "仅留存匹配规则的 API Token 请求",
     "Retention period (days)": "留存天数",
-    "Update rule": "更新规则"
+    "Update rule": "更新规则",
+    "Performance Showcase": "性能展示",
+    "Group success, first-token latency, and cache hit rates.": "分组成功率、首字延迟和缓存命中率。",
+    "Require login to view performance": "需要登录才能查看性能数据",
+    "Visitors must authenticate before accessing performance metrics.": "访客必须登录后才能查看性能指标。",
+    "Performance metrics by group over the selected period.": "所选时间段内各分组的性能指标。",
+    "Last hour": "最近 1 小时",
+    "Last 6 hours": "最近 6 小时",
+    "Last 24 hours": "最近 24 小时",
+    "Performance by group": "分组性能",
+    "Cache hit rate": "缓存命中率",
+    "Unable to load performance data": "无法加载性能数据",
+    "No group performance data for this period": "此时间段暂无分组性能数据",
+    "Metrics": "指标",
+    "Select metrics": "选择指标"
   }
 }

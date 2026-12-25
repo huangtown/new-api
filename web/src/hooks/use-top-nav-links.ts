@@ -95,6 +95,15 @@ export function useTopNavLinks(): TopNavLink[] {
     }
   }
 
+  const performance = modules?.performance
+  if (performance && typeof performance === 'object' && performance.enabled) {
+    links.push({
+      title: t('Performance Showcase'),
+      href: '/performance',
+      requiresAuth: performance.requireAuth && !isAuthed,
+    })
+  }
+
   // About
   if (modules?.about !== false) {
     links.push({ title: t('About'), href: '/about' })

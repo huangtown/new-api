@@ -369,6 +369,8 @@ func TestPostTextConsumeQuotaRecordsCacheAwareTokenUsed(t *testing.T) {
 			info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: id}
 
 			PostTextConsumeQuota(ctx, info, tc.usage, nil)
+			assert.True(t, info.PerformanceCacheObserved)
+			assert.True(t, info.PerformanceCacheHit)
 			model.SaveQuotaDataCache()
 
 			var row model.QuotaData
