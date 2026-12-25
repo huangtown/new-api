@@ -360,6 +360,13 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			persistedGroups, err := QueryGroupSummary(24, groups)
 			require.NoError(t, err)
 			assert.Equal(t, groupSummary.Groups, persistedGroups.Groups)
+			Flush()
+			persistedCurrentToken, err := QueryGroupSummary(24, []string{"current-token-group"})
+			require.NoError(t, err)
+			require.Len(t, persistedCurrentToken.Groups, 1)
+			assert.Equal(t, int64(200), persistedCurrentToken.Groups[0].CacheTokenInputTokens)
+			assert.Equal(t, int64(100), persistedCurrentToken.Groups[0].CacheTokenReadTokens)
+			assert.Equal(t, lo.ToPtr(50.0), persistedCurrentToken.Groups[0].CacheTokenHitRate)
 
 			RecordRelayResult(context.Background(), &relaycommon.RelayInfo{OriginModelName: "test-model", UsingGroup: "a", StartTime: now}, types.InitOpenAIError("context_length_exceeded", 400))
 			after, err = Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})

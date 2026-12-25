@@ -2,12 +2,15 @@ package perfmetrics
 
 import (
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 )
+
+var flushMu sync.Mutex
 
 func flushLoop() {
 	for {
@@ -23,10 +26,23 @@ func flushLoop() {
 }
 
 func flushCompletedBuckets() {
+	flushBuckets(false)
+}
+
+// Flush persists all in-memory performance buckets, including the current hour.
+// It is used during graceful shutdown so a restart does not lose the partial hour.
+func Flush() {
+	flushBuckets(true)
+}
+
+func flushBuckets(includeCurrent bool) {
+	flushMu.Lock()
+	defer flushMu.Unlock()
+
 	currentBucket := bucketStart(time.Now().Unix())
 	hotBuckets.Range(func(key, value any) bool {
 		k := key.(bucketKey)
-		if k.bucketTs >= currentBucket {
+		if !includeCurrent && k.bucketTs >= currentBucket {
 			return true
 		}
 
