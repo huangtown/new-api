@@ -25,6 +25,14 @@ import {
   formatUptimePct,
 } from '@/features/performance-metrics/lib/format'
 import { getPerformanceShowcase } from '@/features/performance-showcase/api'
+import {
+  PerformanceHealthIndicator,
+  PerformanceHealthLegend,
+} from '@/features/performance-showcase/performance-health'
+import {
+  getPercentageHealthStatus,
+  getTtftHealthStatus,
+} from '@/features/performance-showcase/performance-health-level'
 import type { PerformanceShowcaseGroup } from '@/features/performance-showcase/types'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -115,32 +123,48 @@ export function PerformanceShowcase() {
         header: t('Success rate'),
         className: tableStyles.compactHeaderCellRight,
         cellClassName: tableStyles.compactNumericCell,
-        cell: (group: PerformanceShowcaseGroup) =>
-          formatUptimePct(group.success_rate),
+        cell: (group: PerformanceShowcaseGroup) => (
+          <PerformanceHealthIndicator
+            status={getPercentageHealthStatus(group.success_rate)}
+            value={formatUptimePct(group.success_rate)}
+          />
+        ),
       },
       {
         id: 'ttft',
         header: t('Average TTFT'),
         className: tableStyles.compactHeaderCellRight,
         cellClassName: tableStyles.compactNumericCell,
-        cell: (group: PerformanceShowcaseGroup) =>
-          formatLatency(group.avg_ttft_ms),
+        cell: (group: PerformanceShowcaseGroup) => (
+          <PerformanceHealthIndicator
+            status={getTtftHealthStatus(group.avg_ttft_ms)}
+            value={formatLatency(group.avg_ttft_ms)}
+          />
+        ),
       },
       {
         id: 'cache-hit-rate',
         header: t('Request cache hit rate'),
         className: tableStyles.compactHeaderCellRight,
         cellClassName: tableStyles.compactNumericCell,
-        cell: (group: PerformanceShowcaseGroup) =>
-          formatCacheHitRate(group, locale),
+        cell: (group: PerformanceShowcaseGroup) => (
+          <PerformanceHealthIndicator
+            status={getPercentageHealthStatus(group.cache_hit_rate)}
+            value={formatCacheHitRate(group, locale)}
+          />
+        ),
       },
       {
         id: 'cache-token-hit-rate',
         header: t('Token cache hit rate'),
         className: tableStyles.compactHeaderCellRight,
         cellClassName: tableStyles.compactNumericCell,
-        cell: (group: PerformanceShowcaseGroup) =>
-          formatCacheTokenHitRate(group, locale),
+        cell: (group: PerformanceShowcaseGroup) => (
+          <PerformanceHealthIndicator
+            status={getPercentageHealthStatus(group.cache_token_hit_rate)}
+            value={formatCacheTokenHitRate(group, locale)}
+          />
+        ),
       },
     ]
     const selected = new Set(selectedMetrics)
@@ -231,11 +255,17 @@ export function PerformanceShowcase() {
             />
           ) : (
             <section aria-label={t('Performance by group')}>
-              <div className='mb-3 flex items-center gap-2'>
-                <Activity className='text-primary size-4' aria-hidden='true' />
-                <h2 className='text-sm font-semibold'>
-                  {t('Performance by group')}
-                </h2>
+              <div className='mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                <div className='flex items-center gap-2'>
+                  <Activity
+                    className='text-primary size-4'
+                    aria-hidden='true'
+                  />
+                  <h2 className='text-sm font-semibold'>
+                    {t('Performance by group')}
+                  </h2>
+                </div>
+                <PerformanceHealthLegend />
               </div>
               <StaticDataTable
                 className='rounded-xl'

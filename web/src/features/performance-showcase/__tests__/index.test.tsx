@@ -96,6 +96,98 @@ describe('performance showcase', () => {
     })
   })
 
+  it('colors each performance metric by its health band and leaves request counts neutral', async () => {
+    vi.mocked(getPerformanceShowcase).mockResolvedValue(
+      performanceResponse([
+        {
+          group: 'healthy',
+          request_count: 120,
+          success_rate: 90,
+          avg_ttft_ms: 5_000,
+          cache_request_count: 10,
+          cache_hit_count: 9,
+          cache_hit_rate: 90,
+          cache_token_input_tokens: 100,
+          cache_token_read_tokens: 90,
+          cache_token_hit_rate: 90,
+        },
+        {
+          group: 'good',
+          request_count: 60,
+          success_rate: 60,
+          avg_ttft_ms: 15_000,
+          cache_request_count: 10,
+          cache_hit_count: 6,
+          cache_hit_rate: 60,
+          cache_token_input_tokens: 100,
+          cache_token_read_tokens: 60,
+          cache_token_hit_rate: 60,
+        },
+        {
+          group: 'alert',
+          request_count: 59,
+          success_rate: 59.99,
+          avg_ttft_ms: 16_000,
+          cache_request_count: 100,
+          cache_hit_count: 59,
+          cache_hit_rate: 59,
+          cache_token_input_tokens: 100,
+          cache_token_read_tokens: 58,
+          cache_token_hit_rate: 58,
+        },
+      ])
+    )
+
+    renderShowcase()
+
+    await screen.findByRole('table')
+    expect(
+      screen.getByRole('group', { name: 'Performance health levels' })
+    ).toBeVisible()
+    const rows = (await screen.findAllByRole('row')).slice(1)
+    expect(within(rows[0]).getByLabelText('Healthy: 90.00%')).toHaveClass(
+      'text-success'
+    )
+    expect(within(rows[0]).getByLabelText('Healthy: 5.00s')).toHaveClass(
+      'text-success'
+    )
+    expect(
+      within(rows[0]).getByLabelText('Healthy: 9 / 10 (90.00%)')
+    ).toHaveClass('text-success')
+    expect(
+      within(rows[0]).getByLabelText('Healthy: 90 / 100 (90.00%)')
+    ).toHaveClass('text-success')
+
+    expect(within(rows[1]).getByLabelText('Good: 60.00%')).toHaveClass(
+      'text-warning'
+    )
+    expect(within(rows[1]).getByLabelText('Good: 15.00s')).toHaveClass(
+      'text-warning'
+    )
+    expect(within(rows[1]).getByLabelText('Good: 6 / 10 (60.00%)')).toHaveClass(
+      'text-warning'
+    )
+    expect(
+      within(rows[1]).getByLabelText('Good: 60 / 100 (60.00%)')
+    ).toHaveClass('text-warning')
+
+    expect(within(rows[2]).getByLabelText('Alert: 59.99%')).toHaveClass(
+      'text-destructive'
+    )
+    expect(within(rows[2]).getByLabelText('Alert: 16.00s')).toHaveClass(
+      'text-destructive'
+    )
+    expect(
+      within(rows[2]).getByLabelText('Alert: 58 / 100 (58.00%)')
+    ).toHaveClass('text-destructive')
+
+    const requestCountCell = within(rows[0]).getAllByRole('cell')[1]
+    expect(requestCountCell).toHaveTextContent('120')
+    expect(
+      requestCountCell.querySelector('[data-slot="status-badge"]')
+    ).toBeNull()
+  })
+
   it('requests and shows only selected groups', async () => {
     const user = userEvent.setup()
     const allGroups = performanceResponse([
@@ -241,7 +333,10 @@ describe('performance showcase', () => {
 
     renderShowcase()
 
-    expect((await screen.findAllByText('—')).length).toBeGreaterThan(0)
+    const row = (await screen.findAllByRole('row'))[1]
+    const cells = within(row).getAllByRole('cell')
+    expect(within(cells[4]).getByText('—')).toHaveClass('text-muted-foreground')
+    expect(within(cells[5]).getByText('—')).toHaveClass('text-muted-foreground')
   })
 
   it('shows a retry action when the performance request fails', async () => {
