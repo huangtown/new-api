@@ -280,6 +280,19 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			now := time.Now()
 			start, _ := queryWindow(now, 24)
 			hour := now.Unix() - now.Unix()%3600 - 3600
+			currentTokenBucket := &atomicBucket{}
+			currentTokenBucket.add(Sample{CacheInputTokens: 200, CacheReadTokens: 100})
+			hotBuckets.Store(bucketKey{
+				model:    "current-token-model",
+				group:    "current-token-group",
+				bucketTs: bucketStart(now.Unix()),
+			}, currentTokenBucket)
+			currentTokenSummary, err := QueryGroupSummary(24, []string{"current-token-group"})
+			require.NoError(t, err)
+			require.Len(t, currentTokenSummary.Groups, 1)
+			assert.Equal(t, int64(200), currentTokenSummary.Groups[0].CacheTokenInputTokens)
+			assert.Equal(t, int64(100), currentTokenSummary.Groups[0].CacheTokenReadTokens)
+			assert.Equal(t, lo.ToPtr(50.0), currentTokenSummary.Groups[0].CacheTokenHitRate)
 			// Historical counters remain usable without reclassification or migration.
 			for _, row := range []model.PerfMetric{
 				{ModelName: "test-model", Group: "a", BucketTs: hour, RequestCount: 100, SuccessCount: 100, TotalLatencyMs: 100000, TtftCount: 100, TtftSumMs: 10000, OutputTokens: 200, GenerationMs: 40000, CacheRequestCount: 100, CacheHitCount: 80},
@@ -297,7 +310,13 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.Equal(t, 100.0, businessRejected.Summary.SuccessRate)
 
 			failure := &atomicBucket{}
-			failure.add(Sample{LatencyMs: 2000, CacheObserved: true, CacheHit: true})
+			failure.add(Sample{
+				LatencyMs:        2000,
+				CacheObserved:    true,
+				CacheHit:         true,
+				CacheInputTokens: 100,
+				CacheReadTokens:  60,
+			})
 			hotBuckets.Store(bucketKey{model: "test-model", group: "b", bucketTs: hour}, failure)
 			before, err := Query(QueryParams{Model: "test-model", Hours: 24, AllowedGroups: groups})
 			require.NoError(t, err)
@@ -318,6 +337,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 			assert.Equal(t, GroupSummary{
 				Group: "b", RequestCount: 1, SuccessRate: 0, AvgTtftMs: 0,
 				CacheRequestCount: 1, CacheHitCount: 1, CacheHitRate: lo.ToPtr(100.0),
+				CacheTokenInputTokens: 100, CacheTokenReadTokens: 60, CacheTokenHitRate: lo.ToPtr(60.0),
 			}, groupSummary.Groups[1])
 
 			summary, err := QuerySummaryAll(24, groups)

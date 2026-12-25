@@ -300,6 +300,8 @@ func mergeGroupCounters(target *counters, value counters) {
 	target.ttftCount += value.ttftCount
 	target.cacheRequestCount += value.cacheRequestCount
 	target.cacheHitCount += value.cacheHitCount
+	target.cacheTokenInputTokens += value.cacheTokenInputTokens
+	target.cacheTokenReadTokens += value.cacheTokenReadTokens
 }
 
 func QuerySummaryAll(hours int, groups []string, recentModels ...string) (SummaryAllResult, error) {
