@@ -93,6 +93,11 @@ func rootAPIError(apiErr *types.NewAPIError) *types.NewAPIError {
 }
 
 func classifyFailure(local bool, code, errorType string, status int) Outcome {
+	// Client errors do not indicate model or upstream service health.
+	if status >= 400 && status < 500 {
+		return OutcomeIgnored
+	}
+
 	code, errorType = strings.ToLower(code), strings.ToLower(errorType)
 	if local {
 		if strings.HasPrefix(code, "violation_fee.") {
@@ -123,10 +128,6 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 		if strings.HasPrefix(value, "violation_fee.") {
 			return OutcomeIgnored
 		}
-	}
-	switch status {
-	case 400, 405, 409, 413, 415, 422:
-		return OutcomeIgnored
 	}
 	return OutcomeFailure
 }
