@@ -65,9 +65,6 @@ func normalizeStrings(values []string) []string {
 }
 
 func filterConfiguredValues(values, configured []string) []string {
-	if configured == nil {
-		return values
-	}
 	allowed := make(map[string]struct{}, len(configured))
 	for _, value := range configured {
 		allowed[value] = struct{}{}

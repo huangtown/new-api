@@ -86,6 +86,36 @@ function performanceResponse(
 }
 
 describe('performance showcase', () => {
+  it('starts with no groups or metrics selected when the administrator has not configured visibility', async () => {
+    const response = performanceResponse([], ['pro'])
+    response.data.visible_groups = []
+    response.data.visible_metrics = []
+    vi.mocked(getPerformanceShowcase).mockResolvedValue(response)
+
+    renderShowcase()
+
+    expect(
+      await screen.findByText('No group performance data for this period')
+    ).toBeVisible()
+    expect(
+      screen.getByRole('combobox', { name: 'Select groups' })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('combobox', { name: 'Select metrics' })
+    ).toBeVisible()
+    expect(
+      screen.queryByText('Requests', { selector: 'th' })
+    ).not.toBeInTheDocument()
+
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Save display settings' }))
+
+    await waitFor(() => {
+      expect(updatePerformanceShowcaseVisibility).toHaveBeenCalledWith([], [])
+    })
+  })
+
   it('shows per-group metrics and requests the selected period', async () => {
     const user = userEvent.setup()
     vi.mocked(getPerformanceShowcase).mockResolvedValue(

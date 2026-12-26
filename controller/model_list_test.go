@@ -292,6 +292,40 @@ func TestPerformanceShowcaseFiltersGroupsForEachUser(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&model.PerfMetric{}))
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Public"}`))
 	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"internal":2}`))
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = make(map[string]string)
+	}
+	originalVisibility, hadVisibility := common.OptionMap[performanceShowcaseVisibilityOption]
+	delete(common.OptionMap, performanceShowcaseVisibilityOption)
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		if hadVisibility {
+			common.OptionMap[performanceShowcaseVisibilityOption] = originalVisibility
+		} else {
+			delete(common.OptionMap, performanceShowcaseVisibilityOption)
+		}
+	})
+
+	defaultAdmin := modelSquareDataWithRole[struct {
+		VisibleGroups  []string         `json:"visible_groups"`
+		VisibleMetrics []string         `json:"visible_metrics"`
+		Groups         []map[string]any `json:"groups"`
+	}](t, GetPerformanceShowcase, "/api/performance-showcase", "", common.RoleAdminUser)
+	assert.Empty(t, defaultAdmin.VisibleGroups)
+	assert.Empty(t, defaultAdmin.VisibleMetrics)
+	assert.Empty(t, defaultAdmin.Groups)
+
+	defaultVisibility, err := common.Marshal(performanceShowcaseVisibility{
+		Groups:  []string{"default", "internal"},
+		Metrics: []string{"requests", "success-rate", "ttft", "cache-hit-rate", "cache-token-hit-rate"},
+	})
+	require.NoError(t, err)
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[performanceShowcaseVisibilityOption] = string(defaultVisibility)
+	common.OptionMapRWMutex.Unlock()
 
 	bucketTs := time.Now().Unix()
 	require.NoError(t, db.Create(&[]model.PerfMetric{
