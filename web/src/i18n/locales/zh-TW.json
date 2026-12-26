@@ -7919,6 +7919,7 @@
     "Require login to view performance": "需要登入才能查看效能資料",
     "Visitors must authenticate before accessing performance metrics.": "訪客必須登入後才能查看效能指標。",
     "Performance metrics by group over the selected period.": "所選時段內各分組的效能指標。",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "低於對應模型可建立快取的最低輸入 token 數的非串流請求不納入這些指標。",
     "Last hour": "最近 1 小時",
     "Last 6 hours": "最近 6 小時",
     "Last 24 hours": "最近 24 小時",

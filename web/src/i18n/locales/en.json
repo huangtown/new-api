@@ -7919,6 +7919,7 @@
     "Require login to view performance": "Require login to view performance",
     "Visitors must authenticate before accessing performance metrics.": "Visitors must authenticate before accessing performance metrics.",
     "Performance metrics by group over the selected period.": "Performance metrics by group over the selected period.",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.",
     "Last hour": "Last hour",
     "Last 6 hours": "Last 6 hours",
     "Last 24 hours": "Last 24 hours",

@@ -7919,6 +7919,7 @@
     "Require login to view performance": "Для просмотра производительности требуется вход",
     "Visitors must authenticate before accessing performance metrics.": "Для просмотра показателей производительности посетителям необходимо войти.",
     "Performance metrics by group over the selected period.": "Показатели производительности по группам за выбранный период.",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "Нестриминговые запросы, не достигающие минимального числа входных токенов для кэширования у модели, не учитываются в этих показателях.",
     "Last hour": "За последний час",
     "Last 6 hours": "За последние 6 часов",
     "Last 24 hours": "За последние 24 часа",

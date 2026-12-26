@@ -7919,6 +7919,7 @@
     "Require login to view performance": "パフォーマンスの表示にはログインが必要です",
     "Visitors must authenticate before accessing performance metrics.": "パフォーマンス指標を表示するにはログインが必要です。",
     "Performance metrics by group over the selected period.": "選択した期間のグループ別パフォーマンス指標",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "モデルごとのキャッシュ可能な入力トークン最小数に満たない非ストリーミングリクエストは、これらの指標に含まれません。",
     "Last hour": "過去 1 時間",
     "Last 6 hours": "過去 6 時間",
     "Last 24 hours": "過去 24 時間",

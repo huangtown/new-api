@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -29,6 +30,10 @@ const MaxRecentModels = 50
 const recentSuccessSampleLimit = 24
 const recentSuccessHistoryHours = 7 * 24
 
+// OpenAI GPT-5.6+ requires 1,024 visible input tokens. Earlier GPT models
+// vary with request settings, so 1,024 is used as their common floor as well.
+const defaultMinimumCacheableInputTokens = 1024
+
 func Init() {
 	go flushLoop()
 }
@@ -41,6 +46,9 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 	}
 	outcome := ClassifyRelayOutcome(ctx, info, apiErr)
 	if outcome == OutcomeIgnored {
+		return
+	}
+	if shouldExcludeNonStreamCacheProbe(info) {
 		return
 	}
 	now := time.Now()
@@ -71,6 +79,68 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 		OutputTokens:     info.PerformanceOutputTokens,
 		GenerationMs:     generationMs,
 	})
+}
+
+func shouldExcludeNonStreamCacheProbe(info *relaycommon.RelayInfo) bool {
+	if info.IsStream {
+		return false
+	}
+	inputTokens := info.PerformanceCacheInputTokens
+	if !info.PerformanceCacheObserved {
+		estimatedInputTokens := info.GetEstimatePromptTokens()
+		if estimatedInputTokens <= 0 {
+			return false
+		}
+		inputTokens = int64(estimatedInputTokens)
+	}
+
+	modelName := strings.ToLower(strings.TrimSpace(info.GetUpstreamModelName()))
+	if modelName == "" {
+		modelName = strings.ToLower(strings.TrimSpace(info.OriginModelName))
+	}
+	if separator := strings.LastIndex(modelName, "/"); separator >= 0 {
+		modelName = modelName[separator+1:]
+	}
+
+	minimumInputTokens := int64(defaultMinimumCacheableInputTokens)
+	if strings.HasPrefix(modelName, "claude-") {
+		minimumInputTokens = minimumClaudeCacheableInputTokens(modelName)
+	}
+
+	return inputTokens < minimumInputTokens
+}
+
+func minimumClaudeCacheableInputTokens(modelName string) int64 {
+	// Keep these thresholds aligned with Anthropic's model-specific cache limits.
+	switch {
+	case strings.HasPrefix(modelName, "claude-fable-5"),
+		strings.HasPrefix(modelName, "claude-mythos-5"),
+		strings.HasPrefix(modelName, "claude-opus-5"),
+		strings.HasPrefix(modelName, "claude-sonnet-5-6"),
+		strings.HasPrefix(modelName, "claude-sonnet-5-5"),
+		strings.HasPrefix(modelName, "claude-haiku-5-5"):
+		return 512
+	case strings.HasPrefix(modelName, "claude-opus-4-8"),
+		strings.HasPrefix(modelName, "claude-opus-4-1"),
+		strings.HasPrefix(modelName, "claude-sonnet-5"),
+		strings.HasPrefix(modelName, "claude-sonnet-4-6"),
+		strings.HasPrefix(modelName, "claude-3-7-sonnet"),
+		strings.HasPrefix(modelName, "claude-3-5-sonnet"),
+		strings.HasPrefix(modelName, "claude-3-opus"):
+		return 1024
+	case strings.HasPrefix(modelName, "claude-mythos-preview"),
+		strings.HasPrefix(modelName, "claude-opus-4-7"):
+		return 2048
+	case strings.HasPrefix(modelName, "claude-opus-4-6"),
+		strings.HasPrefix(modelName, "claude-opus-4-5"),
+		strings.HasPrefix(modelName, "claude-haiku-4-5"):
+		return 4096
+	case strings.HasPrefix(modelName, "claude-3-5-haiku"),
+		strings.HasPrefix(modelName, "claude-3-haiku"):
+		return 2048
+	default:
+		return 1024
+	}
 }
 
 // RecordTaskResult samples one async task exactly once, at its terminal

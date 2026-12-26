@@ -221,6 +221,11 @@ export function PerformanceShowcase() {
             <p className='text-muted-foreground mt-2 text-sm'>
               {t('Performance metrics by group over the selected period.')}
             </p>
+            <p className='text-muted-foreground mt-1 text-sm'>
+              {t(
+                'Non-stream requests below their model minimum cacheable input length are excluded from these metrics.'
+              )}
+            </p>
           </div>
           <div
             className={

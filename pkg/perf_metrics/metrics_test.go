@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -200,7 +201,7 @@ func TestRecordRelayResultCarriesCacheObservation(t *testing.T) {
 		StartTime:                   time.Now().Add(-time.Second),
 		PerformanceCacheObserved:    true,
 		PerformanceCacheHit:         true,
-		PerformanceCacheInputTokens: 899,
+		PerformanceCacheInputTokens: 1024,
 		PerformanceCacheReadTokens:  821,
 	}
 
@@ -210,8 +211,101 @@ func TestRecordRelayResultCarriesCacheObservation(t *testing.T) {
 	assert.Equal(t, int64(1), got.requestCount)
 	assert.Equal(t, int64(1), got.cacheRequestCount)
 	assert.Equal(t, int64(1), got.cacheHitCount)
-	assert.Equal(t, int64(899), got.cacheTokenInputTokens)
+	assert.Equal(t, int64(1024), got.cacheTokenInputTokens)
 	assert.Equal(t, int64(821), got.cacheTokenReadTokens)
+}
+
+func TestRecordRelayResultSkipsSmallNonStreamRequests(t *testing.T) {
+	hotBuckets.Clear()
+	t.Cleanup(func() { hotBuckets.Clear() })
+	startTime := time.Now().Add(-time.Second)
+	for _, tc := range []struct {
+		name      string
+		stream    bool
+		observed  bool
+		input     int64
+		estimate  int
+		cacheHit  bool
+		cacheRead int64
+		apiErr    *types.NewAPIError
+	}{
+		{name: "64 input tokens are excluded", observed: true, input: 64},
+		{name: "small non-stream failure is excluded", observed: true, input: 32, apiErr: types.NewOpenAIError(errors.New("upstream failure"), types.ErrorCodeDoRequestFailed, 500)},
+		{name: "unknown model at the default cache threshold is included", observed: true, input: 1024, cacheHit: true, cacheRead: 40},
+		{name: "small stream requests are included", stream: true, observed: true, input: 64, cacheHit: true, cacheRead: 64},
+		{name: "unknown input usage is included", input: 0},
+		{name: "small estimated input without usage is excluded", estimate: 64},
+		{name: "large estimated input without usage is included", estimate: 1024},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{
+				OriginModelName:             "chat-model",
+				UsingGroup:                  "vip",
+				StartTime:                   startTime,
+				IsStream:                    tc.stream,
+				PerformanceCacheObserved:    tc.observed,
+				PerformanceCacheHit:         tc.cacheHit,
+				PerformanceCacheInputTokens: tc.input,
+				PerformanceCacheReadTokens:  tc.cacheRead,
+			}
+			info.SetEstimatePromptTokens(tc.estimate)
+			RecordRelayResult(context.Background(), info, tc.apiErr)
+		})
+	}
+
+	got := mergedHotBuckets()[bucketKey{model: "chat-model", group: "vip"}]
+	assert.Equal(t, int64(4), got.requestCount)
+	assert.Equal(t, int64(4), got.successCount)
+	assert.Equal(t, int64(2), got.cacheRequestCount)
+	assert.Equal(t, int64(2), got.cacheHitCount)
+	assert.Equal(t, int64(1088), got.cacheTokenInputTokens)
+	assert.Equal(t, int64(104), got.cacheTokenReadTokens)
+}
+
+func TestRecordRelayResultUsesModelCacheThresholds(t *testing.T) {
+	hotBuckets.Clear()
+	t.Cleanup(func() { hotBuckets.Clear() })
+	for _, tc := range []struct {
+		model  string
+		input  int64
+		wanted bool
+	}{
+		{model: "gpt-5.6", input: 1023},
+		{model: "gpt-5.6", input: 1024, wanted: true},
+		{model: "custom-model", input: 1023},
+		{model: "custom-model", input: 1024, wanted: true},
+		{model: "claude-fable-5", input: 511},
+		{model: "claude-fable-5", input: 512, wanted: true},
+		{model: "claude-sonnet-5-5", input: 511},
+		{model: "claude-sonnet-5-5", input: 512, wanted: true},
+		{model: "claude-opus-4-6", input: 4095},
+		{model: "claude-opus-4-6", input: 4096, wanted: true},
+		{model: "claude-opus-4-8", input: 1023},
+		{model: "claude-opus-4-8", input: 1024, wanted: true},
+		{model: "claude-sonnet-5", input: 1023},
+		{model: "claude-sonnet-5", input: 1024, wanted: true},
+		{model: "claude-3-5-haiku-20241022", input: 2047},
+		{model: "claude-3-5-haiku-20241022", input: 2048, wanted: true},
+	} {
+		t.Run(tc.model+"/"+strconv.FormatInt(tc.input, 10), func(t *testing.T) {
+			info := &relaycommon.RelayInfo{
+				OriginModelName:             tc.model,
+				UsingGroup:                  "vip",
+				StartTime:                   time.Now().Add(-time.Second),
+				PerformanceCacheObserved:    true,
+				PerformanceCacheInputTokens: tc.input,
+				ChannelMeta:                 &relaycommon.ChannelMeta{UpstreamModelName: tc.model},
+			}
+			RecordRelayResult(context.Background(), info, nil)
+
+			got := mergedHotBuckets()[bucketKey{model: tc.model, group: "vip"}]
+			if tc.wanted {
+				assert.Equal(t, int64(1), got.requestCount)
+				return
+			}
+			assert.Zero(t, got.requestCount)
+		})
+	}
 }
 
 func mergedHotBuckets() map[bucketKey]counters {

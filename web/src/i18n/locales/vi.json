@@ -7919,6 +7919,7 @@
     "Require login to view performance": "Cần đăng nhập để xem hiệu suất",
     "Visitors must authenticate before accessing performance metrics.": "Khách truy cập cần đăng nhập để xem các chỉ số hiệu suất.",
     "Performance metrics by group over the selected period.": "Chỉ số hiệu suất theo nhóm trong khoảng thời gian đã chọn.",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "Các yêu cầu không truyền trực tuyến chưa đạt số token đầu vào tối thiểu để tạo bộ nhớ đệm của mô hình sẽ không được tính trong các chỉ số này.",
     "Last hour": "1 giờ qua",
     "Last 6 hours": "6 giờ qua",
     "Last 24 hours": "24 giờ qua",

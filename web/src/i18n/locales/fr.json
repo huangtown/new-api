@@ -7919,6 +7919,7 @@
     "Require login to view performance": "Connexion requise pour consulter les performances",
     "Visitors must authenticate before accessing performance metrics.": "Les visiteurs doivent se connecter pour consulter les indicateurs de performance.",
     "Performance metrics by group over the selected period.": "Indicateurs de performance par groupe sur la période sélectionnée.",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "Les requêtes non diffusées sous le seuil minimal de mise en cache du modèle sont exclues de ces indicateurs.",
     "Last hour": "Dernière heure",
     "Last 6 hours": "6 dernières heures",
     "Last 24 hours": "24 dernières heures",

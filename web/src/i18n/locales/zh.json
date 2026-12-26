@@ -7919,6 +7919,7 @@
     "Require login to view performance": "需要登录才能查看性能数据",
     "Visitors must authenticate before accessing performance metrics.": "访客必须登录后才能查看性能指标。",
     "Performance metrics by group over the selected period.": "所选时间段内各分组的性能指标。",
+    "Non-stream requests below their model minimum cacheable input length are excluded from these metrics.": "低于对应模型可创建缓存的最低输入 token 数的非流式请求不计入这些指标。",
     "Last hour": "最近 1 小时",
     "Last 6 hours": "最近 6 小时",
     "Last 24 hours": "最近 24 小时",

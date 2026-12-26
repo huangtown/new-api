@@ -98,6 +98,11 @@ describe('performance showcase', () => {
       await screen.findByText('No group performance data for this period')
     ).toBeVisible()
     expect(
+      screen.getByText(
+        'Non-stream requests below their model minimum cacheable input length are excluded from these metrics.'
+      )
+    ).toBeVisible()
+    expect(
       screen.getByRole('combobox', { name: 'Select groups' })
     ).toBeVisible()
     expect(
